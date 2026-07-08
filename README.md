@@ -157,13 +157,13 @@ systems.
 
 ### uma-s-1.2
 
-`uma-s-1.2` adds fairchem's charge-balanced channels: the `l=0` charge channels are re-balanced to the system charge after every block. TT-Atom applies this automatically — point `Calculator` at the checkpoint (gated; bring your own):
+`uma-s-1.2` adds fairchem's charge-balanced channels: the `l=0` charge channels are re-balanced to the system charge after every block. TT-Atom applies this automatically. Point `Calculator` at the checkpoint (gated on Hugging Face, so bring your own):
 
 ```python
 atoms.calc = Calculator(atoms, checkpoint="uma-s-1p2.pt")
 ```
 
-Parity with fairchem — forces, energy, and stress across 757 molecular and periodic systems, plus a CPU throughput comparison — is written up in [`docs/uma-s-1p2-validation.md`](docs/uma-s-1p2-validation.md).
+Parity with fairchem (forces, energy and stress across 757 molecular and periodic systems) and a CPU throughput comparison are written up in [`docs/uma-s-1p2-validation.md`](docs/uma-s-1p2-validation.md).
 
 ## Accuracy
 
