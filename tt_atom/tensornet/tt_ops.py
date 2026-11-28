@@ -53,7 +53,7 @@ class TtOps:
         return [self.tt.slice(x, [0] * (len(shape) - 1) + [c * w], shape[:-1] + [(c + 1) * w]) for c in range(k)]
 
     def usum(self, x):
-        return SC.linear32(self.tt, lambda p: self.tt.sum(p, dim=-1, keepdim=True), x)
+        return self.tt.sum(x, dim=-1, keepdim=True)
 
     def scale(self, x, s):
         return self.tt.multiply(x, float(s))
@@ -161,15 +161,23 @@ class TtOps:
         return self.tt.concat([c[0], self._sum(c[1:4]), self._sum(c[4:9])], dim=1)
 
     def slot_sum(self, x, n):
-        """Sum of each node's slots: the D row blocks of N added in float32. On a near-symmetric lattice the vector
-        and tensor parts cancel ~100x over the neighbours; ttnn.sum is good to ~1e-4 of the summands (bfloat16: 4e-3),
-        which is percent of such a result, while float32 adds are exact to rounding."""
-        tt, w, acc = self.tt, x.shape[-1], None
-        for k in range(self.d):
-            s = tt.slice(x, [k * n, 0], [(k + 1) * n, w])
-            s = s if s.dtype == tt.float32 else tt.typecast(s, tt.float32)
-            acc = s if acc is None else tt.add(acc, s)
-        return self.cast(acc)
+        """Sum of each node's slots: the D row blocks of N added in float32 via a binary tree. On a near-symmetric
+        lattice the vector and tensor parts cancel ~100x over the neighbours; float32 adds are exact to rounding."""
+        tt, w, cur = self.tt, x.shape[-1], self.d
+        y = x if x.dtype == tt.float32 else tt.typecast(x, tt.float32)
+        rem = None
+        while cur > 1:
+            half = cur // 2
+            if cur % 2:
+                tail = tt.slice(y, [(cur - 1) * n, 0], [cur * n, w])
+                rem = tail if rem is None else tt.add(rem, tail)
+            a = tt.slice(y, [0, 0], [half * n, w])
+            b = tt.slice(y, [half * n, 0], [2 * half * n, w])
+            y = tt.add(a, b)
+            cur = half
+        if rem is not None:
+            y = tt.add(y, rem)
+        return self.cast(y)
 
     def slot_spread(self, x, d):
         return self.tt.concat([x] * d, dim=0)
