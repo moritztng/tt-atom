@@ -18,7 +18,7 @@ from ase.build import bulk
 
 from tt_atom.tensornet import potential as P
 
-CELLS = {64: 2, 216: 3, 512: 4, 1000: 5, 1728: 6}
+CELLS = {64: 2, 216: 3, 512: 4, 1000: 5, 1728: 6, 2744: 7, 4096: 8}
 
 
 def profile(dev):
