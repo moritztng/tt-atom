@@ -17,6 +17,7 @@ class TtOps:
         self.cfg = D.compute_kernel_config() if ttnn.__name__ == "ttnn" else None
         self.add, self.sub, self.mul = ttnn.add, ttnn.subtract, ttnn.multiply
         self.silu, self.recip, self.rsqrt, self.sigmoid = ttnn.silu, ttnn.reciprocal, ttnn.rsqrt, ttnn.sigmoid
+        self._zero = self.up(torch.zeros(1, 1, n, units))
 
     def index(self, idx):
         return self.tt.from_torch(idx.to(torch.int32), dtype=self.tt.uint32, layout=self.tt.ROW_MAJOR_LAYOUT, device=self.dev)
@@ -115,17 +116,51 @@ class TtOps:
             out = self.tt.add(out, x)
         return out
 
+    def pack9(self, parts):
+        i, a, s = parts
+        pl = lambda p, r, c: self.tt.reshape(self.comp(p, r, c), (self.n, self.u))
+        return self.tt.concat([pl(i, 0, 0), pl(a, 0, 1), pl(a, 0, 2), pl(a, 1, 2),
+                               pl(s, 0, 0), pl(s, 1, 1), pl(s, 0, 1), pl(s, 0, 2), pl(s, 1, 2)], dim=1)
+
+    def unpack9_msg(self, r):
+        tt, n, u = self.tt, self.n, self.u
+        c = [tt.reshape(t, (1, 1, n, u)) for t in self._cols(r, 9, u)]
+        i0, a01, a02, a12, s00, s11, s01, s02, s12 = c
+        return self.stack([
+            tt.add(i0, s00), tt.add(a01, s01), tt.add(a02, s02),
+            tt.subtract(s01, a01), tt.add(i0, s11), tt.add(a12, s12),
+            tt.subtract(s02, a02), tt.subtract(s12, a12), tt.subtract(tt.subtract(i0, s00), s11),
+        ])
+
+    def pack9_msg(self, g):
+        tt, n, u = self.tt, self.n, self.u
+        c = lambda r, k: tt.reshape(self.comp(g, r, k), (n, u))
+        g00, g01, g02 = c(0, 0), c(0, 1), c(0, 2)
+        g10, g11, g12 = c(1, 0), c(1, 1), c(1, 2)
+        g20, g21, g22 = c(2, 0), c(2, 1), c(2, 2)
+        return tt.concat([
+            tt.add(tt.add(g00, g11), g22),
+            tt.subtract(g01, g10), tt.subtract(g02, g20), tt.subtract(g12, g21),
+            tt.subtract(g00, g22), tt.subtract(g11, g22),
+            tt.add(g01, g10), tt.add(g02, g20), tt.add(g12, g21),
+        ], dim=1)
+
+    def unpack9_parts(self, r):
+        tt, n, u, z = self.tt, self.n, self.u, self._zero
+        c = [tt.reshape(t, (1, 1, n, u)) for t in self._cols(r, 9, u)]
+        return [
+            self.stack([c[0], z, z, z, z, z, z, z, z]),
+            self.stack([z, c[1], c[2], z, z, c[3], z, z, z]),
+            self.stack([c[4], c[6], c[7], z, c[5], c[8], z, z, z]),
+        ]
+
     def expand(self, f):
-        return self.tt.concat([p for p in self._cols(f, 3, self.u) for _ in range(9)], dim=1)
+        f0, f1, f2 = self._cols(f, 3, self.u)
+        return self.tt.concat([f0, f1, f1, f1, f2, f2, f2, f2, f2], dim=1)
 
     def fold9(self, x):
-        return self.tt.concat([self._sum(self._cols(p, 9, self.u)) for p in self._cols(x, 3, 9 * self.u)], dim=1)
-
-    def tile3(self, m):
-        return self.tt.concat([m, m, m], dim=1)
-
-    def fold3(self, x):
-        return self._sum(self._cols(x, 3, 9 * self.u))
+        c = self._cols(x, 9, self.u)
+        return self.tt.concat([c[0], self._sum(c[1:4]), self._sum(c[4:9])], dim=1)
 
     def slot_sum(self, x, n):
         """Sum of each node's slots: the D row blocks of N added in float32. On a near-symmetric lattice the vector

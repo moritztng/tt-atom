@@ -78,27 +78,50 @@ class TorchOps:
         return list(r.reshape(n, k, 3, 3, -1).permute(1, 2, 3, 0, 4))
 
     @staticmethod
+    def pack9(parts):                              # three [3, 3, N, U] (I, A, S) -> [N, 9 U] compact 1+3+5
+        i, a, s = parts
+        planes = [i[0, 0], a[0, 1], a[0, 2], a[1, 2], s[0, 0], s[1, 1], s[0, 1], s[0, 2], s[1, 2]]
+        return torch.cat(planes, -1)
+
+    @staticmethod
+    def unpack9_msg(r):                            # [N, 9 U] -> [3, 3, N, U]
+        i0, a01, a02, a12, s00, s11, s01, s02, s12 = r.chunk(9, -1)
+        row0 = torch.stack([i0 + s00, a01 + s01, a02 + s02], 0)
+        row1 = torch.stack([s01 - a01, i0 + s11, a12 + s12], 0)
+        row2 = torch.stack([s02 - a02, s12 - a12, i0 - s00 - s11], 0)
+        return torch.stack([row0, row1, row2], 0)
+
+    @staticmethod
+    def pack9_msg(g):                              # [3, 3, N, U] -> [N, 9 U] (adjoint of unpack9_msg)
+        return torch.cat([
+            g[0, 0] + g[1, 1] + g[2, 2],
+            g[0, 1] - g[1, 0], g[0, 2] - g[2, 0], g[1, 2] - g[2, 1],
+            g[0, 0] - g[2, 2], g[1, 1] - g[2, 2],
+            g[0, 1] + g[1, 0], g[0, 2] + g[2, 0], g[1, 2] + g[2, 1],
+        ], -1)
+
+    @staticmethod
+    def unpack9_parts(r):                          # [N, 9 U] -> three [3, 3, N, U] (adjoint of pack9)
+        c = list(r.chunk(9, -1))
+        z = torch.zeros_like(c[0])
+        g_i = torch.stack([torch.stack([c[0], z, z], 0), torch.stack([z, z, z], 0), torch.stack([z, z, z], 0)], 0)
+        g_a = torch.stack([torch.stack([z, c[1], c[2]], 0), torch.stack([z, z, c[3]], 0), torch.stack([z, z, z], 0)], 0)
+        g_s = torch.stack([torch.stack([c[4], c[6], c[7]], 0), torch.stack([z, c[5], c[8]], 0), torch.stack([z, z, z], 0)], 0)
+        return [g_i, g_a, g_s]
+
+    @staticmethod
     def gather(idx, r):
         return r[idx]
 
     @staticmethod
-    def expand(f):                                 # [S, 3 U] -> [S, 27 U], each part's U block under its 9 components
-        s = f.shape[0]
-        return f.reshape(s, 3, 1, -1).expand(s, 3, 9, f.shape[1] // 3).reshape(s, -1)
+    def expand(f):                                 # [S, 3 U] -> [S, 9 U], 1+3+5 copies
+        f0, f1, f2 = f.chunk(3, -1)
+        return torch.cat([f0, f1, f1, f1, f2, f2, f2, f2, f2], -1)
 
     @staticmethod
-    def fold9(x):                                  # [S, 27 U] -> [S, 3 U], sum over the 9 components (expand reversed)
-        s = x.shape[0]
-        return x.reshape(s, 3, 9, -1).sum(2).reshape(s, -1)
-
-    @staticmethod
-    def tile3(m):                                  # [S, 9 U] -> [S, 27 U], one copy per part
-        return torch.cat([m, m, m], -1)
-
-    @staticmethod
-    def fold3(x):                                  # [S, 27 U] -> [S, 9 U], sum over the three parts (tile3 reversed)
-        s = x.shape[0]
-        return x.reshape(s, 3, -1).sum(1)
+    def fold9(x):                                  # [S, 9 U] -> [S, 3 U], sum over 1+3+5 groups
+        c = x.chunk(9, -1)
+        return torch.cat([c[0], c[1] + c[2] + c[3], c[4] + c[5] + c[6] + c[7] + c[8]], -1)
 
     @staticmethod
     def slot_sum(x, n):                            # [D N, W] -> [N, W]
@@ -203,14 +226,14 @@ def forward(o, w, x, rbf, cut, send, n, eye, one):
         t["pre"].append(o.linear(h, wt, b))
         h = o.silu(t["pre"][-1])
     t["h"], t["cut"] = h, cut
-    f = o.expand(o.mul(h, cut))                                          # [S, 27 U]
+    f = o.expand(o.mul(h, cut))                                          # [S, 9 U]
 
     t["x"], t["rn"] = x, o.recip(o.add(o.csum(o.mul(x, x)), one))
     xn = o.mul(x, t["rn"])
     parts = [o.linear(p, wt) for p, wt in zip(decompose(o, xn, eye), w["node"][:3])]
     y = o.add(o.add(parts[0], parts[1]), parts[2])
-    g = o.gather(send, o.rows(parts))                                    # [S, 27 U]
-    msg = o.unrows(o.slot_sum(o.fold3(o.mul(g, f)), n), 1)[0]
+    g = o.gather(send, o.pack9(parts))                                   # [S, 9 U]
+    msg = o.unpack9_msg(o.slot_sum(o.mul(g, f), n))
     c = o.add(o.mat(msg, y), o.mat(y, msg))
     rc = o.recip(o.add(o.csum(o.mul(c, c)), one))
     cn = o.mul(c, rc)
@@ -234,9 +257,9 @@ def backward(o, w, t, g_out, send_table, n, d, eye):
     g_msg = o.add(o.mat(g_c, o.t(y)), o.mat(o.t(y), g_c))
     g_y = o.add(o.mat(o.t(msg), g_c), o.mat(g_c, o.t(msg)))
 
-    g_m = o.tile3(o.slot_spread(o.rows([g_msg]), d))                     # [S, 27 U]
+    g_m = o.slot_spread(o.pack9_msg(g_msg), d)                           # [S, 9 U]
     g_f = o.fold9(o.mul(t["g"], g_m))
-    g_parts = o.unrows(o.scatter(o.mul(t["f"], g_m), send_table, n), 3)
+    g_parts = o.unpack9_parts(o.scatter(o.mul(t["f"], g_m), send_table, n))
     g_xn = decompose_t(o, *[o.linear(o.add(gp, g_y), wt_t) for gp, wt_t in zip(g_parts, w["node_t"][:3])], eye)
     g_x = _unnorm(o, o.add(g_xn, g_out), t["x"], t["xn"], t["rn"])
 
