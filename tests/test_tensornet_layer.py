@@ -261,3 +261,19 @@ def test_potential_without_matgl_graph(tmp_path):
     assert abs(e - ref.get_potential_energy()) < 1e-7 * len(atoms)   # matgl's own offsets pass through float32
     # matgl's calculator agrees with its own float64 autograd only to ~4e-6 relative (same level with matgl's graph)
     assert np.abs(f - ref.get_forces()).max() < 1e-5 * np.abs(f).max()
+
+
+def test_skin_neighbour_list_is_exact():
+    """A list kept with a skin gives the pairs of a fresh list at every step of a walk that forces rebuilds."""
+    from ase.build import bulk
+
+    from tt_atom.tensornet.potential import Neighbours
+
+    atoms, rng = bulk("Si", "diamond", a=5.43, cubic=True) * (3, 3, 3), np.random.default_rng(0)
+    kept, builds = Neighbours(0.5), set()
+    pairs = lambda ei, off: sorted(zip(*ei.tolist(), map(tuple, (off * 1e6).round().tolist())))
+    for _ in range(24):
+        atoms.positions += rng.normal(0, 0.03, atoms.positions.shape)
+        assert pairs(*kept(atoms, 5.0)) == pairs(*Neighbours()(atoms, 5.0))
+        builds.add(id(kept.pos))
+    assert 1 < len(builds) < 12
