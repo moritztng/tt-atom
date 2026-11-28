@@ -1,5 +1,5 @@
 """TensorNet energy and forces from an ase.Atoms without matgl at run time. The host builds the neighbour list and the
-per-edge geometry in float64 and closes the reverse pass to the positions; the network between them runs on whatever
+per-edge geometry in float64 and closes the reverse pass to the positions in closed form; the network between them runs on whatever
 backend `run` wraps (the float64 reference here, a card through tt_ops)."""
 import numpy as np
 import torch
@@ -48,12 +48,13 @@ def energy_forces(run, code, atoms, cutoff, max_n, scale=1.0, shift=0.0, min_wid
     real = edge < ei.shape[1]
     edge = edge.clamp(max=ei.shape[1] - 1)                  # a pad slot repeats the last edge with a zero cutoff
     ei, mask = ei[:, edge], real[:, None].double()
-    pos = torch.from_numpy(atoms.positions).double().requires_grad_(True)
-    vec = pos[ei[1]] + off[edge] - pos[ei[0]]               # the geometry in slot order, [S, ...]
+    vec = torch.from_numpy(atoms.positions)[ei[1]] + off[edge] - torch.from_numpy(atoms.positions)[ei[0]]   # slot order, [S, 3]
     r = vec.norm(dim=1)
-    rbf, cut, geo = (mask * t for t in (E.radial(r, cutoff, max_n), E.cosine_cutoff(r, cutoff), E.geometry(vec)))
-    en, grbf, gcut, ggeo = run(code(ei), rbf.detach(), cut.detach(), geo.detach(), send, table, n, d)
-    grad = torch.autograd.grad((rbf * grbf.double()).sum() + (cut * gcut.double()).sum() + (geo * ggeo.double()).sum(), pos)[0]
+    v = vec / r[:, None]
+    (rbf, drbf), (cut, dcut) = E.radial(r, cutoff, max_n), E.cosine_cutoff(r, cutoff)
+    en, grbf, gcut, ggeo = run(code(ei), mask * rbf, mask * cut, mask * E.geometry(v), send, table, n, d)
+    gvec = mask * (((drbf * grbf.double()).sum(1, keepdim=True) + dcut * gcut.double()) * v + E.geometry_grad(v, ggeo.double()) / r[:, None])
+    grad = torch.zeros(len(atoms), 3, dtype=torch.float64).index_add_(0, ei[1], gvec).index_add_(0, ei[0], -gvec)
     return scale * float(en.double()[:len(atoms)].sum()) + shift, -(scale * grad).numpy()
 
 

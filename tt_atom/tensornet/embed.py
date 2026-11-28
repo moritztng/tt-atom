@@ -31,30 +31,41 @@ def pair(emb, z, edge_index, dtype=torch.float64):
 
 
 def radial(r, cutoff, max_n):
-    """Distances [E] -> [E, max_n]: matgl's smooth spherical Bessel basis (Kocer's orthogonalised sinc pairs)."""
+    """Distances [E] -> ([E, max_n], its derivative in r): matgl's smooth spherical Bessel basis (Kocer's
+    orthogonalised sinc pairs). The orthogonalisation is linear, so the derivative goes through the same recursion."""
     k = torch.arange(max_n, dtype=r.dtype)
-    sinc = lambda m: torch.sin(r[:, None] * m * torch.pi / cutoff) / (r[:, None] * m * torch.pi / cutoff)
-    f = ((-1) ** k * 2 ** 0.5 * torch.pi / cutoff ** 1.5 * (k + 1) * (k + 2) / torch.sqrt((k + 1) ** 2 + (k + 2) ** 2)
-         * (sinc(k + 1) + sinc(k + 2)))
+    c = (-1) ** k * 2 ** 0.5 * torch.pi / cutoff ** 1.5 * (k + 1) * (k + 2) / torch.sqrt((k + 1) ** 2 + (k + 2) ** 2)
+    x = r[:, None, None] * torch.stack([k + 1, k + 2], 1) * torch.pi / cutoff                 # [E, max_n, 2]
+    sinc = torch.sin(x) / x
+    f = torch.stack([c * sinc.sum(2), c * (torch.cos(x) - sinc).sum(2) / r[:, None]])         # value, d/dr
     e = k ** 2 * (k + 2) ** 2 / (4 * (k + 1) ** 4 + 1)
-    d, g = [1.0], [f[:, 0]]
+    d, g = [1.0], [f[..., 0]]
     for i in range(1, max_n):
         d.append(1 - float(e[i]) / d[-1])
-        g.append((f[:, i] + (float(e[i]) / d[i - 1]) ** 0.5 * g[-1]) / d[i] ** 0.5)
-    return torch.stack(g, 1)
+        g.append((f[..., i] + (float(e[i]) / d[i - 1]) ** 0.5 * g[-1]) / d[i] ** 0.5)
+    return torch.stack(g, 2).unbind(0)
 
 
 def cosine_cutoff(r, cutoff):
-    return torch.where(r <= cutoff, 0.5 * (torch.cos(torch.pi * r / cutoff) + 1), 0.0)[:, None]
+    """Distances [E] inside the cutoff -> ([E, 1], its derivative in r)."""
+    x = torch.pi * r[:, None] / cutoff
+    return 0.5 * (torch.cos(x) + 1), -0.5 * torch.pi / cutoff * torch.sin(x)
 
 
-def geometry(vec):
-    """Edge vectors [E, 3] -> [E, 8]: the 3 skew and 5 symmetric-traceless independent components of the unit vector
+def geometry(v):
+    """Unit edge vectors [E, 3] -> [E, 8]: the 3 skew and 5 symmetric-traceless independent components
     (-vz, vy, -vx, s00, s11, s01, s02, s12). The identity part is constant 1 on the diagonal and has zero gradient."""
-    v = vec / vec.norm(dim=1, keepdim=True).clamp(min=1e-6)
-    s00 = v[:, 0] * v[:, 0] - (v * v).sum(1) / 3
-    s11 = v[:, 1] * v[:, 1] - (v * v).sum(1) / 3
-    return torch.stack([-v[:, 2], v[:, 1], -v[:, 0], s00, s11, v[:, 0] * v[:, 1], v[:, 0] * v[:, 2], v[:, 1] * v[:, 2]], 1)
+    x, y, z = v.unbind(1)
+    return torch.stack([-z, y, -x, x * x - 1 / 3, y * y - 1 / 3, x * y, x * z, y * z], 1)
+
+
+def geometry_grad(v, g):
+    """The gradient [E, 8] on geometry(v) -> the gradient [E, 3] on the edge vector r v, per unit of 1 / r: the
+    chain through v, with the part along v (which only rescales the vector) projected out."""
+    x, y, z = v.unbind(1)
+    gv = torch.stack([2 * x * g[:, 3] + y * g[:, 5] + z * g[:, 6] - g[:, 2], 2 * y * g[:, 4] + x * g[:, 5] + z * g[:, 7] + g[:, 1],
+                      x * g[:, 6] + y * g[:, 7] - g[:, 0]], 1)
+    return gv - v * (v * gv).sum(1, keepdim=True)
 
 
 def _add_all(o, xs):

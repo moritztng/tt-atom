@@ -51,7 +51,7 @@ def main():
     vec, r = compute_pair_vector_and_distance(pos, ei, g.pbc_offshift.detach().double())
     rbf = m.bond_expansion(r)
     cut = torch.where(r <= m.cutoff, 0.5 * (torch.cos(torch.pi * r / m.cutoff) + 1), 0.0)[:, None]
-    geo = E.geometry(vec)
+    geo = E.geometry(vec / vec.norm(dim=1, keepdim=True))
     edge, send, table, d = L.slots(ei, n, min_width=args.min_width)
     pad = lambda t: torch.cat([t, torch.zeros_like(t[:1])])[edge].detach()
     real = edge < ei.shape[1]
