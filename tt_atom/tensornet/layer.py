@@ -218,22 +218,24 @@ def decompose_t(o, gi, ga, gs, eye):
     return o.add(o.add(o.scale(o.sub(ga, o.t(ga)), 0.5), o.scale(o.add(gs, o.t(gs)), 0.5)), tr)
 
 
-def forward(o, w, x, rbf, cut, send, n, eye, one):
-    """x [3, 3, N, U], rbf [S, R], cut [S, 1], send [S] sender node of each slot. Returns (out, tape)."""
+def forward(o, w, x, rbf, cut, send, n, eye, one, oe=None):
+    """x [3, 3, N, U], rbf [S, R], cut [S, 1], send [S] sender node of each slot. Returns (out, tape).
+    Optional `oe` runs the [S, 9 U] edge gather/product in a narrower dtype while `o` keeps the residual stream."""
+    oe = oe or o
     t = {}
     h, t["pre"] = rbf, []
     for wt, b in w["edge"]:
         t["pre"].append(o.linear(h, wt, b))
         h = o.silu(t["pre"][-1])
     t["h"], t["cut"] = h, cut
-    f = o.expand(o.mul(h, cut))                                          # [S, 9 U]
+    f = oe.expand(oe.cast(o.mul(h, cut)))                                # [S, 9 U]
 
     t["x"], t["rn"] = x, o.recip(o.add(o.csum(o.mul(x, x)), one))
     xn = o.mul(x, t["rn"])
     parts = [o.linear(p, wt) for p, wt in zip(decompose(o, xn, eye), w["node"][:3])]
     y = o.add(o.add(parts[0], parts[1]), parts[2])
-    g = o.gather(send, o.pack9(parts))                                   # [S, 9 U]
-    msg = o.unpack9_msg(o.slot_sum(o.mul(g, f), n))
+    g = oe.gather(send, oe.cast(o.pack9(parts)))                         # [S, 9 U]
+    msg = o.unpack9_msg(o.slot_sum(oe.mul(g, f), n))
     c = o.add(o.mat(msg, y), o.mat(y, msg))
     rc = o.recip(o.add(o.csum(o.mul(c, c)), one))
     cn = o.mul(c, rc)
@@ -248,8 +250,9 @@ def _unnorm(o, g, v, vn, r):
     return o.sub(o.mul(g, r), o.mul(v, o.scale(o.mul(o.csum(o.mul(g, vn)), r), 2.0)))
 
 
-def backward(o, w, t, g_out, send_table, n, d, eye):
+def backward(o, w, t, g_out, send_table, n, d, eye, oe=None):
     """Gradient of the output -> gradients of (x, rbf, cut); the last as [S, 3 U], to be summed over its row."""
+    oe = oe or o
     dx, y, msg = t["dx"], t["y"], t["msg"]
     g_dx = o.add(g_out, o.add(o.mat(g_out, o.t(dx)), o.mat(o.t(dx), g_out)))
     g_cn = decompose_t(o, *[o.linear(g_dx, wt_t) for wt_t in w["node_t"][3:]], eye)
@@ -257,9 +260,9 @@ def backward(o, w, t, g_out, send_table, n, d, eye):
     g_msg = o.add(o.mat(g_c, o.t(y)), o.mat(o.t(y), g_c))
     g_y = o.add(o.mat(o.t(msg), g_c), o.mat(g_c, o.t(msg)))
 
-    g_m = o.slot_spread(o.pack9_msg(g_msg), d)                           # [S, 9 U]
-    g_f = o.fold9(o.mul(t["g"], g_m))
-    g_parts = o.unpack9_parts(o.scatter(o.mul(t["f"], g_m), send_table, n))
+    g_m = oe.slot_spread(oe.cast(o.pack9_msg(g_msg)), d)                 # [S, 9 U]
+    g_f = o.cast(oe.fold9(oe.mul(t["g"], g_m)))
+    g_parts = o.unpack9_parts(o.cast(oe.scatter(oe.mul(t["f"], g_m), send_table, n)))
     g_xn = decompose_t(o, *[o.linear(o.add(gp, g_y), wt_t) for gp, wt_t in zip(g_parts, w["node_t"][:3])], eye)
     g_x = _unnorm(o, o.add(g_xn, g_out), t["x"], t["xn"], t["rn"])
 
