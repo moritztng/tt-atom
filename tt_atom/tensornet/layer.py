@@ -110,6 +110,25 @@ class TorchOps:
         return [g_i, g_a, g_s]
 
     @staticmethod
+    def unpack9_embed(r):                          # [N, 9 U] -> three [3, 3, N, U] (I, A, S)
+        i0, a01, a02, a12, s00, s11, s01, s02, s12 = r.chunk(9, -1)
+        z = torch.zeros_like(i0)
+        I = torch.stack([torch.stack([i0, z, z], 0), torch.stack([z, i0, z], 0), torch.stack([z, z, i0], 0)], 0)
+        A = torch.stack([torch.stack([z, a01, a02], 0), torch.stack([-a01, z, a12], 0), torch.stack([-a02, -a12, z], 0)], 0)
+        S = torch.stack([torch.stack([s00, s01, s02], 0), torch.stack([s01, s11, s12], 0), torch.stack([s02, s12, -s00 - s11], 0)], 0)
+        return [I, A, S]
+
+    @staticmethod
+    def pack9_embed(parts):                        # three [3, 3, N, U] -> [N, 9 U] (adjoint of unpack9_embed)
+        gi, ga, gs = parts
+        return torch.cat([
+            gi[0, 0] + gi[1, 1] + gi[2, 2],
+            ga[0, 1] - ga[1, 0], ga[0, 2] - ga[2, 0], ga[1, 2] - ga[2, 1],
+            gs[0, 0] - gs[2, 2], gs[1, 1] - gs[2, 2],
+            gs[0, 1] + gs[1, 0], gs[0, 2] + gs[2, 0], gs[1, 2] + gs[2, 1],
+        ], -1)
+
+    @staticmethod
     def gather(idx, r):
         return r[idx]
 
