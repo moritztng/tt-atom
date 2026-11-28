@@ -154,7 +154,7 @@ def test_embedding_matches_matgl(backend):
     o = L.TorchOps if backend == "torch" else TtOps(None, n, d, emb.units, ttnn=FakeTtnn)
     pad = lambda t: torch.cat([t, torch.zeros_like(t[:1])])[edge]
     cut = torch.where(r <= emb.cutoff, 0.5 * (torch.cos(torch.pi * r / emb.cutoff) + 1), 0.0)[:, None]
-    geo = E.geometry(vec)
+    geo = E.geometry(vec / vec.norm(dim=1, keepdim=True))
     w = E.weights(emb)
     if backend == "tt":
         up2 = lambda pair: (o.up(pair[0]), o.up(pair[1][None]))
@@ -206,7 +206,7 @@ def test_model_matches_matgl():
     edge, send, table, d = L.slots(ei, n, min_width=32)
     pad = lambda t: torch.cat([t, torch.zeros_like(t[:1])])[edge]
     cut = torch.where(r <= m.cutoff, 0.5 * (torch.cos(torch.pi * r / m.cutoff) + 1), 0.0)[:, None]
-    geo = E.geometry(vec)
+    geo = E.geometry(vec / vec.norm(dim=1, keepdim=True))
     eye = torch.eye(3, dtype=torch.float64).reshape(3, 3, 1, 1).expand(3, 3, n, m.units)
     w = M.weights(m, torch.float64)
     en, tape = M.forward(o, w, pad(E.pair(m.tensor_embedding, z, ei)), (pad(rbf.detach()), pad(cut.detach())),
@@ -229,11 +229,10 @@ def test_radial_basis_matches_matgl():
 
     m = matgl.load_model(MODEL).double().model
     r = torch.linspace(0.8, 5.0, 400, dtype=torch.float64).requires_grad_(True)
-    want, got = m.bond_expansion(r), E.radial(r, m.cutoff, m.bond_expansion.max_n)
+    want, (got, slope) = m.bond_expansion(r), E.radial(r.detach(), m.cutoff, m.bond_expansion.max_n)
     assert got.shape == want.shape and torch.allclose(got, want, rtol=1e-11, atol=1e-13)
     for k in range(got.shape[1]):
-        gw, gg = torch.autograd.grad(want[:, k].sum(), r, retain_graph=True)[0], torch.autograd.grad(got[:, k].sum(), r, retain_graph=True)[0]
-        assert torch.allclose(gg, gw, rtol=1e-9, atol=1e-11)
+        assert torch.allclose(slope[:, k], torch.autograd.grad(want[:, k].sum(), r, retain_graph=True)[0], rtol=1e-9, atol=1e-11)
 
 
 def test_potential_without_matgl_graph(tmp_path):
