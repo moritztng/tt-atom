@@ -25,17 +25,20 @@ class TtOps:
     def up(self, t):
         return self.tt.from_torch(t.float().contiguous(), dtype=self.dtype, layout=self.tt.TILE_LAYOUT, device=self.dev)
 
-    def weight(self, t):
+    def weight(self, t, block=True):
         """A matmul operand. At float32 it goes up in pieces that `linear` multiplies one by one and adds, because only
         the card's float32 multiplies and adds are exact: a matmul's accumulation over more than one tile of the inner
         dimension truncates (1e-4, one sign, an energy offset), see benchmarks/probe_mm_bits.py. A matrix with a few
         input rows (the radial projections, which feed neighbour sums that cancel ~100x on a lattice) goes up row by
-        row; a wide one in 32-row blocks, each pre-split for scatter.mm."""
+        row; a wide one in 32-row blocks when `block` is True (forward energy path), or one split-bf16 matmul when
+        `block` is False (backward force path, where 1e-4 rel is ~0.1 meV/A)."""
         if not self.cfg or self.dtype != self.tt.float32:
             return self.up(t)
         k = t.shape[-2]
-        if k <= 8 and t.dim() == 2:
+        if block and k <= 8 and t.dim() == 2:
             return [self.up(row[None]) for row in t]
+        if not block:
+            return SC.const(t.float(), self.dev, self.dtype)
         step = 32 if k % 32 == 0 else k
         return [SC.const(t[..., i:i + step, :].float(), self.dev, self.dtype) for i in range(0, k, step)]
 
@@ -182,25 +185,29 @@ class TtOps:
         return self.tt.to_layout(self.tt.reshape(out, (n, width)), self.tt.TILE_LAYOUT)
 
 
-def to_device(o, w):
+def to_device(o, w, oe=None):
     """Weights from layer.weights -> device tensors (node weights as [1, 1, U, U], biases as [1, out])."""
-    node = lambda m: o.weight(m[None, None])
-    return {"edge": [(o.weight(wt), o.up(b[None])) for wt, b in w["edge"]], "edge_t": [o.weight(m) for m in w["edge_t"]],
-            "node": [node(m) for m in w["node"]], "node_t": [node(m) for m in w["node_t"]]}
+    oe = oe or o
+    node = lambda m, block=True: o.weight(m[None, None], block=block)
+    return {"edge": [(oe.weight(wt), oe.up(b[None])) for wt, b in w["edge"]],
+            "edge_t": [oe.weight(m, block=False) for m in w["edge_t"]],
+            "node": [node(m) for m in w["node"]], "node_t": [node(m, block=False) for m in w["node_t"]]}
 
 
-def model_to_device(o, ol, w):
-    """Weights from model.weights -> device tensors: embedding and readout through `o`, layers through `ol`.
-    Matrices that meet [.., .., N, U] tensors go up as [1, 1, in, out], their biases as [1, 1, 1, out]."""
-    m4, b4, t = (lambda m: o.weight(m[None, None])), (lambda b: o.up(b[None, None, None])), o.weight
+def model_to_device(o, ol, w, oe=None):
+    """Weights from model.weights -> device tensors: embedding and readout through `o`, layers through `ol`,
+    and layer edge MLPs through `oe` (defaults to `ol`). Backward weights are unblocked (1e-4 rel on forces is
+    ~0.1 meV/A, well under the 3 meV/A bar)."""
+    m4, m4_b = (lambda m: o.weight(m[None, None])), (lambda m: o.weight(m[None, None], block=False))
+    b4, t, t_b = (lambda b: o.up(b[None, None, None])), o.weight, (lambda m: o.weight(m, block=False))
     e, r = w["embed"], w["readout"]
     chain = lambda ws: [(m4(wt), b4(b)) for wt, b in ws]
-    return {"embed": {"proj": [(t(wt), o.up(b[None])) for wt, b in e["proj"]], "proj_t": [t(m) for m in e["proj_t"]],
-                      "scalar": chain(e["scalar"]), "scalar_t": [m4(m) for m in e["scalar_t"]],
-                      "node": [m4(m) for m in e["node"]], "node_t": [m4(m) for m in e["node_t"]], "ln": tuple(b4(v) for v in e["ln"])},
-            "layers": [to_device(ol, wl) for wl in w["layers"]],
+    return {"embed": {"proj": [(t(wt), o.up(b[None])) for wt, b in e["proj"]], "proj_t": [t_b(m) for m in e["proj_t"]],
+                      "scalar": chain(e["scalar"]), "scalar_t": [m4_b(m) for m in e["scalar_t"]],
+                      "node": [m4(m) for m in e["node"]], "node_t": [m4_b(m) for m in e["node_t"]], "ln": tuple(b4(v) for v in e["ln"])},
+            "layers": [to_device(ol, wl, oe=oe) for wl in w["layers"]],
             "readout": {"ln": tuple(b4(v) for v in r["ln"]), "value": chain(r["value"]), "gate": chain(r["gate"]),
-                        "value_t": [m4(m) for m in r["value_t"]], "gate_t": [m4(m) for m in r["gate_t"]]}}
+                        "value_t": [m4_b(m) for m in r["value_t"]], "gate_t": [m4_b(m) for m in r["gate_t"]]}}
 
 
 def runner(dev, w, units, layer_dtype=None, edge_dtype=None, ttnn=None, trace=True):
@@ -233,7 +240,7 @@ def runner(dev, w, units, layer_dtype=None, edge_dtype=None, ttnn=None, trace=Tr
             oe = ol if edge_dtype in (None, ol.dtype) else TtOps(dev, n, d, units, dtype=edge_dtype, ttnn=ttnn)
             eye = torch.eye(3).reshape(3, 3, 1, 1).expand(3, 3, n, units)
             shapes[n, d] = o, ol, oe, o.up(eye), ol.up(eye), o.up(torch.ones(1, 1, n, 1))
-            wd or wd.append(model_to_device(o, ol, w))
+            wd or wd.append(model_to_device(o, ol, w, oe=oe))
         o, ol, oe, eye, eye_l, ones = shapes[n, d]
         if not trace or ttnn.__name__ != "ttnn":
             e, grbf, gcut, ggeo = _step(o, ol, oe, eye, eye_l, ones, o.up(z), o.up(rbf), o.up(cut), o.up(geo),

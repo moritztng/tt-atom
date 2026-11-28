@@ -223,12 +223,12 @@ def forward(o, w, x, rbf, cut, send, n, eye, one, oe=None):
     Optional `oe` runs the [S, 9 U] edge gather/product in a narrower dtype while `o` keeps the residual stream."""
     oe = oe or o
     t = {}
-    h, t["pre"] = rbf, []
+    h, t["pre"] = oe.cast(rbf), []
     for wt, b in w["edge"]:
-        t["pre"].append(o.linear(h, wt, b))
-        h = o.silu(t["pre"][-1])
-    t["h"], t["cut"] = h, cut
-    f = oe.expand(oe.cast(o.mul(h, cut)))                                # [S, 9 U]
+        t["pre"].append(oe.linear(h, wt, b))
+        h = oe.silu(t["pre"][-1])
+    t["h"], t["cut"] = h, oe.cast(cut)
+    f = oe.expand(oe.mul(h, t["cut"]))                                # [S, 9 U]
 
     t["x"], t["rn"] = x, o.recip(o.add(o.csum(o.mul(x, x)), one))
     xn = o.mul(x, t["rn"])
@@ -261,13 +261,13 @@ def backward(o, w, t, g_out, send_table, n, d, eye, oe=None):
     g_y = o.add(o.mat(o.t(msg), g_c), o.mat(g_c, o.t(msg)))
 
     g_m = oe.slot_spread(oe.cast(o.pack9_msg(g_msg)), d)                 # [S, 9 U]
-    g_f = o.cast(oe.fold9(oe.mul(t["g"], g_m)))
+    g_f = oe.fold9(oe.mul(t["g"], g_m))
     g_parts = o.unpack9_parts(o.cast(oe.scatter(oe.mul(t["f"], g_m), send_table, n)))
     g_xn = decompose_t(o, *[o.linear(o.add(gp, g_y), wt_t) for gp, wt_t in zip(g_parts, w["node_t"][:3])], eye)
     g_x = _unnorm(o, o.add(g_xn, g_out), t["x"], t["xn"], t["rn"])
 
-    g_cut = o.mul(g_f, t["h"])
-    g_h = o.mul(g_f, t["cut"])
+    g_cut = oe.mul(g_f, t["h"])
+    g_h = oe.mul(g_f, t["cut"])
     for (wt_t, pre) in zip(w["edge_t"][::-1], t["pre"][::-1]):
-        g_h = o.linear(o.mul(g_h, o.silu_grad(pre)), wt_t)
-    return g_x, g_h, g_cut
+        g_h = oe.linear(oe.mul(g_h, oe.silu_grad(pre)), wt_t)
+    return g_x, o.cast(g_h), o.cast(g_cut)
