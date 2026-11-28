@@ -49,21 +49,27 @@ def cosine_cutoff(r, cutoff):
 
 
 def geometry(vec):
-    """Edge vectors [E, 3] -> [E, 27]: identity, skew and traceless components of the unit vector, row-major."""
+    """Edge vectors [E, 3] -> [E, 8]: the 3 skew and 5 symmetric-traceless independent components of the unit vector
+    (-vz, vy, -vx, s00, s11, s01, s02, s12). The identity part is constant 1 on the diagonal and has zero gradient."""
     v = vec / vec.norm(dim=1, keepdim=True).clamp(min=1e-6)
-    eye = torch.eye(3, dtype=vec.dtype)
-    zero = torch.zeros_like(v[:, 0])
-    skew = torch.stack([zero, -v[:, 2], v[:, 1], v[:, 2], zero, -v[:, 0], -v[:, 1], v[:, 0], zero], 1)
-    sym = (v[:, :, None] * v[:, None, :] - (v * v).sum(1)[:, None, None] / 3 * eye).reshape(-1, 9)
-    return torch.cat([eye.reshape(1, 9).expand(len(v), 9), skew, sym], 1)
+    s00 = v[:, 0] * v[:, 0] - (v * v).sum(1) / 3
+    s11 = v[:, 1] * v[:, 1] - (v * v).sum(1) / 3
+    return torch.stack([-v[:, 2], v[:, 1], -v[:, 0], s00, s11, v[:, 0] * v[:, 1], v[:, 0] * v[:, 2], v[:, 1] * v[:, 2]], 1)
+
+
+def _add_all(o, xs):
+    out = xs[0]
+    for x in xs[1:]:
+        out = o.add(out, x)
+    return out
 
 
 def forward(o, w, z, rbf, cut, geo, n):
-    """z [S, U], rbf [S, R], cut [S, 1], geo 27 columns [S, 1]. Returns (X [3, 3, N, U], tape)."""
+    """z [S, U], rbf [S, R], cut [S, 1], geo 8 columns [S, 1]. Returns (X [3, 3, N, U], tape)."""
     lin = [o.linear(rbf, wt, b) for wt, b in w["proj"]]
     zw = [o.mul(o.mul(l, cut), z) for l in lin]                               # [S, U] per part
-    edge = o.cat([o.mul(zw[p], geo[9 * p + c]) for p in range(3) for c in range(9)])
-    parts = o.unrows(o.slot_sum(edge, n), 3)
+    edge = o.cat([zw[0], *(o.mul(zw[1], geo[k]) for k in range(3)), *(o.mul(zw[2], geo[k]) for k in range(3, 8))])
+    parts = o.unpack9_embed(o.slot_sum(edge, n))
     x0 = o.add(o.add(parts[0], parts[1]), parts[2])
 
     h, ln = L.norm(o, o.csum(o.mul(x0, x0)), *w["ln"])
@@ -76,22 +82,20 @@ def forward(o, w, z, rbf, cut, geo, n):
 
 
 def backward(o, w, t, g_out, d):
-    """Gradient of X -> gradients of (rbf [S, R], cut [S, 1], geo [S, 27])."""
+    """Gradient of X -> gradients of (rbf [S, R], cut [S, 1], geo [S, 8])."""
     g_h = o.cat([o.csum(o.mul(g_out, p)) for p in t["lp"]])
     g_h = L.mlp_t(o, o.mul(g_h, o.silu_grad(t["pre"][-1])), w["scalar_t"], t["pre"])
     g_x0 = o.mul(o.scale(t["x0"], 2.0), L.norm_t(o, g_h, w["ln"][0], t["ln"]))
     g_parts = [o.add(o.linear(o.mul(g_out, f), wt_t), g_x0) for f, wt_t in zip(t["f"], w["node_t"])]
-    blocks = o.split(o.slot_spread(o.rows(g_parts), d), 27)                   # [S, U] per part and component
+    blocks = o.split(o.slot_spread(o.pack9_embed(g_parts), d), 9)             # [S, U] per compact component
 
-    g_geo, g_rbf, g_cut = [], None, None
+    g_geo = [o.usum(o.mul(blocks[k + 1], t["zw"][1 if k < 3 else 2])) for k in range(8)]
+    g_zws = [blocks[0],
+             _add_all(o, [o.mul(blocks[k + 1], t["geo"][k]) for k in range(3)]),
+             _add_all(o, [o.mul(blocks[k + 1], t["geo"][k]) for k in range(3, 8)])]
+    g_rbf, g_cut = None, None
     for p in range(3):
-        g_zw = None
-        for c in range(9):
-            blk = blocks[9 * p + c]
-            g_geo.append(o.usum(o.mul(blk, t["zw"][p])))
-            term = o.mul(blk, t["geo"][9 * p + c])
-            g_zw = term if g_zw is None else o.add(g_zw, term)
-        g_w = o.mul(g_zw, t["z"])
+        g_w = o.mul(g_zws[p], t["z"])
         gc, gr = o.usum(o.mul(g_w, t["lin"][p])), o.linear(o.mul(g_w, t["cut"]), w["proj_t"][p])
         g_cut, g_rbf = (gc, gr) if g_cut is None else (o.add(g_cut, gc), o.add(g_rbf, gr))
     return g_rbf, g_cut, o.cat(g_geo)

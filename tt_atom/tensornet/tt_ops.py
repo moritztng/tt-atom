@@ -152,6 +152,26 @@ class TtOps:
             self.stack([c[4], c[6], c[7], z, c[5], c[8], z, z, z]),
         ]
 
+    def unpack9_embed(self, r):
+        tt, n, u, z = self.tt, self.n, self.u, self._zero
+        i0, a01, a02, a12, s00, s11, s01, s02, s12 = [tt.reshape(t, (1, 1, n, u)) for t in self._cols(r, 9, u)]
+        return [
+            self.stack([i0, z, z, z, i0, z, z, z, i0]),
+            self.stack([z, a01, a02, tt.neg(a01), z, a12, tt.neg(a02), tt.neg(a12), z]),
+            self.stack([s00, s01, s02, s01, s11, s12, s02, s12, tt.neg(tt.add(s00, s11))]),
+        ]
+
+    def pack9_embed(self, parts):
+        tt, n, u = self.tt, self.n, self.u
+        gi, ga, gs = parts
+        c = lambda p, r, k: tt.reshape(self.comp(p, r, k), (n, u))
+        return tt.concat([
+            tt.add(tt.add(c(gi, 0, 0), c(gi, 1, 1)), c(gi, 2, 2)),
+            tt.subtract(c(ga, 0, 1), c(ga, 1, 0)), tt.subtract(c(ga, 0, 2), c(ga, 2, 0)), tt.subtract(c(ga, 1, 2), c(ga, 2, 1)),
+            tt.subtract(c(gs, 0, 0), c(gs, 2, 2)), tt.subtract(c(gs, 1, 1), c(gs, 2, 2)),
+            tt.add(c(gs, 0, 1), c(gs, 1, 0)), tt.add(c(gs, 0, 2), c(gs, 2, 0)), tt.add(c(gs, 1, 2), c(gs, 2, 1)),
+        ], dim=1)
+
     def expand(self, f):
         f0, f1, f2 = self._cols(f, 3, self.u)
         return self.tt.concat([f0, f1, f1, f1, f2, f2, f2, f2, f2], dim=1)
