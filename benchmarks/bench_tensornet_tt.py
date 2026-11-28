@@ -3,7 +3,8 @@
 A step is what an MD step costs through the bundle: neighbour list, float64 geometry, the network on the card, the
 force closure on the host. Positions start --jitter off the lattice and every coordinate then moves --walk A a step,
 so a list kept with --skin is rebuilt as often as the motion asks; the rebuilds inside the timed steps are counted
-and one build is timed alone. Reports the median step and the share spent inside
+and one build is timed alone. --md T replaces the walk by velocity Verlet at 1 fs (--dt) from velocities drawn at 2T, so
+the crystal settles near T; the rate to quote is then atoms_per_s_mean, which pays for every rebuild. Reports the median step and the share spent inside
 the network call, with AICLK sampled during the timed steps, and grades each size against the float64 backend at two
 jitters (signed dE per atom at each, so the energy difference between them can be read off, and force MAE).
 --cpu times the float64 backend instead, to exercise the script without a card."""
@@ -16,7 +17,9 @@ from datetime import datetime, timezone
 
 import numpy as np
 import torch
+from ase import units
 from ase.build import bulk
+from ase.md.velocitydistribution import MaxwellBoltzmannDistribution
 
 from tt_atom.tensornet import potential as P
 
@@ -57,6 +60,8 @@ def main():
     ap.add_argument("--jitter", type=float, default=0.05)
     ap.add_argument("--walk", type=float, default=0.01, help="random step of every coordinate per timed step, A")
     ap.add_argument("--skin", type=float, default=0.5, help="neighbour list skin, A; 0 rebuilds the list every step")
+    ap.add_argument("--md", type=float, default=0, help="temperature in K of a velocity-Verlet trajectory instead of the walk")
+    ap.add_argument("--dt", type=float, default=1.0, help="MD time step, fs")
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--layer-dtype", default=None)
@@ -113,20 +118,33 @@ def main():
         t0 = time.perf_counter()
         P.Neighbours(args.skin)(atoms, bundle["cutoff"])
         build_ms = (time.perf_counter() - t0) * 1e3
-        atoms.positions = pos0 + rng.normal(0, args.jitter, pos0.shape)
+        atoms.positions = pos0 + rng.normal(0, 0 if args.md else args.jitter, pos0.shape)   # MD starts on the lattice
         nb, builds = P.Neighbours(args.skin), []
 
+        if args.md:
+            MaxwellBoltzmannDistribution(atoms, temperature_K=2 * args.md, rng=rng)
+        dt, vel, temps = args.dt * units.fs, atoms.get_velocities(), []
+        force = [P.evaluate(bundle, atoms, run, nb)[1]]
+        acc_of = lambda f: f / atoms.get_masses()[:, None]
+
         def step():
-            atoms.positions += rng.normal(0, args.walk, pos0.shape)
             t0 = time.perf_counter()
-            P.evaluate(bundle, atoms, run, nb)
+            if args.md:
+                vel[:] += 0.5 * dt * acc_of(force[0])
+                atoms.positions += dt * vel
+            else:
+                atoms.positions += rng.normal(0, args.walk, pos0.shape)
+            force[0] = P.evaluate(bundle, atoms, run, nb)[1]
+            if args.md:
+                vel[:] += 0.5 * dt * acc_of(force[0])
+                temps.append(float((atoms.get_masses()[:, None] * vel ** 2).sum() / (3 * n * units.kB)))
             builds.append(nb.pos)
             return (time.perf_counter() - t0) * 1e3
 
         for _ in range(args.warmup):
             step()
         net.clear()
-        del builds[:-1]
+        del builds[:-1], temps[:]
         if prof is not None:
             prof.clear()
         if sampler is None:
@@ -136,7 +154,8 @@ def main():
                 ms = [step() for _ in range(args.steps)]
             clk = s.summary()
         rec = {"atoms": n, "first_call_s": first, "ms_per_step_median": float(np.median(ms)), "ms_per_step_min": min(ms),
-               "network_ms_per_step_median": float(np.median(net)), "atoms_per_s": 1e3 * n / float(np.median(ms)), "ms_raw": ms,
+               "network_ms_per_step_median": float(np.median(net)), "atoms_per_s": 1e3 * n / float(np.median(ms)), "ms_per_step_mean": float(np.mean(ms)),
+               "atoms_per_s_mean": 1e3 * n / float(np.mean(ms)), "md_temperature_K_mean": float(np.mean(temps)) if temps else None, "ms_raw": ms,
                "neighbour_rebuilds_in_timed_steps": len({id(p) for p in builds}) - 1, "neighbour_build_ms": build_ms,
                "accuracy_vs_float64": acc, "opened_nodes": nodes, "host_load1": os.getloadavg()[0], "aiclk_mhz_during_by_node": clk}
         records.append(rec)
@@ -144,16 +163,18 @@ def main():
             json.dump({"model": "TensorNet (bundle %s)" % os.path.basename(args.bundle), "backend": "float64 cpu" if args.cpu else "tt",
                        "layer_dtype": args.layer_dtype or "float32", "platform": args.platform, "git_sha": sha,
                        "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                       "protocol": {"jitter_A": args.jitter, "warmup": args.warmup, "steps": args.steps, "walk_A": args.walk,
+                       "protocol": {"jitter_A": args.jitter, "warmup": args.warmup, "steps": args.steps, "walk_A": None if args.md else args.walk,
+                                    "md": f"velocity Verlet, {args.dt} fs, velocities drawn at {2 * args.md} K" if args.md else None,
                                     "mode": "eager" if args.cpu or args.eager or args.profile else "trace replay",
-                                    "neighbour_list": f"exact every step, skin {args.skin} A", "quantity": "energy + forces"},
+                                    "neighbour_list": f"exact every step, skin {args.skin} A, rebuilt when an atom has moved skin / 2", "quantity": "energy + forces"},
                        "results": records}, f, indent=1)
         if prof is not None:
             print(f"{n} inclusive ms/step: " + ", ".join(f"{k} {v[0] * 1e3 / args.steps:.1f} ({v[1] // args.steps}x)" for k, v in
                                                           sorted(prof.items(), key=lambda kv: -kv[1][0])), flush=True)
         mine = {k: v for k, v in (clk or {}).items() if k in nodes} or clk or {}
         print(f"{n} atoms: {rec['ms_per_step_median']:.1f} ms/step (network {rec['network_ms_per_step_median']:.1f}), "
-              f"{rec['atoms_per_s']:.0f} atoms/s, {rec['neighbour_rebuilds_in_timed_steps']} list rebuilds ({build_ms:.0f} ms each), dE " + " / ".join(f"{v['dE_meV_per_atom']:+.2f}" for v in acc.values())
+              f"{rec['atoms_per_s']:.0f} atoms/s (mean {rec['ms_per_step_mean']:.1f} ms = {rec['atoms_per_s_mean']:.0f} atoms/s"
+              + (f", T {rec['md_temperature_K_mean']:.0f} K" if temps else "") + f"), {rec['neighbour_rebuilds_in_timed_steps']} list rebuilds ({build_ms:.0f} ms each), dE " + " / ".join(f"{v['dE_meV_per_atom']:+.2f}" for v in acc.values())
               + " meV/atom, force MAE " + " / ".join(f"{v['force_mae_meV_A']:.2f}" for v in acc.values()) + " meV/A"
               + (f", AICLK {({k: (v['median'], v['min']) for k, v in mine.items()})}" if mine else ""), flush=True)
     if calc is not None:
