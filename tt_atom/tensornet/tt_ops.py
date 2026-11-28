@@ -203,15 +203,27 @@ def model_to_device(o, ol, w):
                         "value_t": [m4(m) for m in r["value_t"]], "gate_t": [m4(m) for m in r["gate_t"]]}}
 
 
-def runner(dev, w, units, layer_dtype=None, ttnn=None):
+def runner(dev, w, units, layer_dtype=None, ttnn=None, trace=True):
     """The network on one chip as potential.energy_forces's `run`: embedding and readout float32, the interaction
-    layers at `layer_dtype` (float32 unless given). Weights go up once; the ops of a graph shape (N, D) are kept."""
+    layers at `layer_dtype` (float32 unless given). Weights go up once; the ops of a graph shape (N, D) are kept.
+    When `trace` is True, each (N, D, len(table)) shape is captured once and replayed with in-place input copies."""
     if ttnn is None:
         import ttnn
     from . import model as M
+    from ..trace import _host_like
 
-    shapes, wd = {}, []
+    shapes, wd, traces = {}, [], {}
     down = lambda t: ttnn.to_torch(t).double()
+
+    def _step(o, ol, eye, eye_l, ones, z_d, rbf_d, cut_d, geo_d, send_d, table_d, n, d):
+        edge = rbf_d, cut_d
+        edge_l = edge if ol is o else (ol.cast(rbf_d), ol.cast(cut_d))
+        # the 27 geometry scalars go up as one tensor and are cut into columns on the card: a [S, 1] upload is padded
+        # to a full tile of columns, so 27 of them move 32x the data
+        e, tape = M.forward(o, wd[0], z_d, edge, o._cols(geo_d, geo_d.shape[-1], 1), send_d, n, eye,
+                            ol=ol, edge_l=edge_l, eye_l=eye_l)
+        grbf, gcut, ggeo = M.backward(o, wd[0], tape, ones, table_d, n, d, eye, ol=ol, eye_l=eye_l)
+        return e, o._sum([o.cast(g) for g in grbf]), o._sum([o.cast(g) for g in gcut]), ggeo
 
     def run(z, rbf, cut, geo, send, table, n, d):
         if (n, d) not in shapes:
@@ -221,11 +233,26 @@ def runner(dev, w, units, layer_dtype=None, ttnn=None):
             shapes[n, d] = o, ol, o.up(eye), ol.up(eye), o.up(torch.ones(1, 1, n, 1))
             wd or wd.append(model_to_device(o, ol, w))
         o, ol, eye, eye_l, ones = shapes[n, d]
-        edge = o.up(rbf), o.up(cut)
-        # the 27 geometry scalars go up as one tensor and are cut into columns on the card: a [S, 1] upload is padded
-        # to a full tile of columns, so 27 of them move 32x the data
-        e, tape = M.forward(o, wd[0], o.up(z), edge, o._cols(o.up(geo), geo.shape[-1], 1), o.index(send), n, eye,
-                            ol=ol, edge_l=edge if ol is o else (ol.up(rbf), ol.up(cut)), eye_l=eye_l)
-        grbf, gcut, ggeo = M.backward(o, wd[0], tape, ones, o.index(table), n, d, eye, ol=ol, eye_l=eye_l)
-        return down(e).reshape(-1), sum(down(g) for g in grbf), sum(down(g) for g in gcut), down(ggeo)
+        if not trace or ttnn.__name__ != "ttnn":
+            e, grbf, gcut, ggeo = _step(o, ol, eye, eye_l, ones, o.up(z), o.up(rbf), o.up(cut), o.up(geo),
+                                        o.index(send), o.index(table), n, d)
+        else:
+            key = (n, d, int(table.shape[0]))
+            hosts = [z.float().contiguous(), rbf.float().contiguous(), cut.float().contiguous(),
+                     geo.float().contiguous(), send.to(torch.int32).contiguous(), table.to(torch.int32).contiguous()]
+            if key not in traces:
+                ins = [o.up(z), o.up(rbf), o.up(cut), o.up(geo), o.index(send), o.index(table)]
+                _step(o, ol, eye, eye_l, ones, *ins, n, d)
+                ttnn.synchronize_device(dev)
+                tid = ttnn.begin_trace_capture(dev, cq_id=0)
+                outs = _step(o, ol, eye, eye_l, ones, *ins, n, d)
+                ttnn.end_trace_capture(dev, tid, cq_id=0)
+                ttnn.synchronize_device(dev)
+                traces[key] = (tid, ins, outs)
+            else:
+                for dst, src in zip(traces[key][1], hosts):
+                    ttnn.copy_host_to_device_tensor(_host_like(ttnn, dst, src), dst)
+            ttnn.execute_trace(dev, traces[key][0], cq_id=0, blocking=True)
+            e, grbf, gcut, ggeo = traces[key][2]
+        return down(e).reshape(-1), down(grbf), down(gcut), down(ggeo)
     return run

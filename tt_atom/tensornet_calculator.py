@@ -10,15 +10,15 @@ from .ase_base import DeviceCalculator
 class TensorNetCalculator(DeviceCalculator):
     implemented_properties = ["energy", "energies", "free_energy", "forces"]
 
-    def __init__(self, bundle, device=None, device_id=0, layer_dtype=None, **kwargs):
+    def __init__(self, bundle, device=None, device_id=0, layer_dtype=None, trace=True, trace_region_size=400_000_000, **kwargs):
         """``bundle``: what ``tensornet.potential.export`` returns, or the path of one saved with torch.save. The host
         builds the neighbour list and the geometry in float64 on every call; the network runs on the card in float32
         (``layer_dtype`` sets the interaction layers' own dtype)."""
         from .tensornet.tt_ops import runner
 
-        super().__init__(device=device, device_id=device_id, **kwargs)
+        super().__init__(device=device, device_id=device_id, trace_region_size=trace_region_size if trace else 0, **kwargs)
         self.bundle = bundle if isinstance(bundle, dict) else torch.load(bundle, weights_only=True)
-        self.run = runner(self.device, self.bundle["w"], self.bundle["units"], layer_dtype=layer_dtype)
+        self.run = runner(self.device, self.bundle["w"], self.bundle["units"], layer_dtype=layer_dtype, trace=trace)
 
     def calculate(self, atoms=None, properties=("energy", "forces"), system_changes=all_changes):
         from .tensornet.potential import evaluate

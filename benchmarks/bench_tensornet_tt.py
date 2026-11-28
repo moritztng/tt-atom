@@ -58,6 +58,7 @@ def main():
     ap.add_argument("--layer-dtype", default=None)
     ap.add_argument("--platform", default="")
     ap.add_argument("--cpu", action="store_true")
+    ap.add_argument("--eager", action="store_true", help="disable trace capture/replay")
     ap.add_argument("--profile", action="store_true", help="device-synced inclusive time per backend method (slows the step)")
     args = ap.parse_args()
     bundle, rng = torch.load(args.bundle, weights_only=True), np.random.default_rng(0)
@@ -69,7 +70,8 @@ def main():
         import ttnn
         from bench_orb_perf_dollar_tt import AiclkSampler as sampler
         from tt_atom.tensornet_calculator import TensorNetCalculator
-        calc = TensorNetCalculator(bundle, layer_dtype=getattr(ttnn, args.layer_dtype) if args.layer_dtype else None)
+        calc = TensorNetCalculator(bundle, layer_dtype=getattr(ttnn, args.layer_dtype) if args.layer_dtype else None,
+                                   trace=not (args.eager or args.profile))
         inner = calc.run
         if args.profile:
             prof = profile(calc.device)
