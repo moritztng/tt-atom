@@ -188,26 +188,26 @@ class TtOps:
 def to_device(o, w, oe=None):
     """Weights from layer.weights -> device tensors (node weights as [1, 1, U, U], biases as [1, out])."""
     oe = oe or o
-    node = lambda m, block=True: o.weight(m[None, None], block=block)
+    node = lambda m: o.weight(m[None, None], block=False)
     return {"edge": [(oe.weight(wt), oe.up(b[None])) for wt, b in w["edge"]],
             "edge_t": [oe.weight(m, block=False) for m in w["edge_t"]],
-            "node": [node(m) for m in w["node"]], "node_t": [node(m, block=False) for m in w["node_t"]]}
+            "node": [node(m) for m in w["node"]], "node_t": [node(m) for m in w["node_t"]]}
 
 
 def model_to_device(o, ol, w, oe=None):
     """Weights from model.weights -> device tensors: embedding and readout through `o`, layers through `ol`,
-    and layer edge MLPs through `oe` (defaults to `ol`). Backward weights are unblocked (1e-4 rel on forces is
-    ~0.1 meV/A, well under the 3 meV/A bar)."""
-    m4, m4_b = (lambda m: o.weight(m[None, None])), (lambda m: o.weight(m[None, None], block=False))
+    and layer edge MLPs through `oe` (defaults to `ol`). Only the k=3 radial projections stay row-by-row;
+    wide linears use one split-bf16 matmul (D67: constant offset, diff <= 1 meV/atom, 4x fewer matmuls)."""
+    m4 = lambda m: o.weight(m[None, None], block=False)
     b4, t, t_b = (lambda b: o.up(b[None, None, None])), o.weight, (lambda m: o.weight(m, block=False))
     e, r = w["embed"], w["readout"]
     chain = lambda ws: [(m4(wt), b4(b)) for wt, b in ws]
     return {"embed": {"proj": [(t(wt), o.up(b[None])) for wt, b in e["proj"]], "proj_t": [t_b(m) for m in e["proj_t"]],
-                      "scalar": chain(e["scalar"]), "scalar_t": [m4_b(m) for m in e["scalar_t"]],
-                      "node": [m4(m) for m in e["node"]], "node_t": [m4_b(m) for m in e["node_t"]], "ln": tuple(b4(v) for v in e["ln"])},
+                      "scalar": chain(e["scalar"]), "scalar_t": [m4(m) for m in e["scalar_t"]],
+                      "node": [m4(m) for m in e["node"]], "node_t": [m4(m) for m in e["node_t"]], "ln": tuple(b4(v) for v in e["ln"])},
             "layers": [to_device(ol, wl, oe=oe) for wl in w["layers"]],
             "readout": {"ln": tuple(b4(v) for v in r["ln"]), "value": chain(r["value"]), "gate": chain(r["gate"]),
-                        "value_t": [m4_b(m) for m in r["value_t"]], "gate_t": [m4_b(m) for m in r["gate_t"]]}}
+                        "value_t": [m4(m) for m in r["value_t"]], "gate_t": [m4(m) for m in r["gate_t"]]}}
 
 
 def runner(dev, w, units, layer_dtype=None, edge_dtype=None, ttnn=None, trace=True):
