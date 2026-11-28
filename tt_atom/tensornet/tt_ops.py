@@ -233,10 +233,10 @@ def model_to_device(o, ol, w, oe=None):
                         "value_t": [m4(m) for m in r["value_t"]], "gate_t": [m4(m) for m in r["gate_t"]]}}
 
 
-def runner(dev, w, units, layer_dtype=None, edge_dtype=None, ttnn=None, trace=True):
+def runner(dev, w, pair, units, layer_dtype=None, edge_dtype=None, ttnn=None, trace=True):
     """The network on one chip as potential.energy_forces's `run`: embedding and readout float32, the interaction
     layers at `layer_dtype` (float32 unless given), and optional `edge_dtype` for the [S, 9 U] edge traffic.
-    Weights go up once; the ops of a graph shape (N, D) are kept.
+    Weights and the species-pair table `pair` [P, U] go up once, a slot's pair row is gathered on the card; the ops of a graph shape (N, D) are kept.
     When `trace` is True, each (N, D, len(table)) shape is captured once and replayed with in-place input copies."""
     if ttnn is None:
         import ttnn
@@ -246,34 +246,34 @@ def runner(dev, w, units, layer_dtype=None, edge_dtype=None, ttnn=None, trace=Tr
     shapes, wd, traces = {}, [], {}
     down = lambda t: ttnn.to_torch(t).double()
 
-    def _step(o, ol, oe, eye, eye_l, ones, z_d, rbf_d, cut_d, geo_d, send_d, table_d, n, d):
+    def _step(o, ol, oe, eye, eye_l, ones, code_d, rbf_d, cut_d, geo_d, send_d, table_d, n, d):
         edge = rbf_d, cut_d
         edge_l = edge if ol is o else (ol.cast(rbf_d), ol.cast(cut_d))
         # the 27 geometry scalars go up as one tensor and are cut into columns on the card: a [S, 1] upload is padded
         # to a full tile of columns, so 27 of them move 32x the data
-        e, tape = M.forward(o, wd[0], z_d, edge, o._cols(geo_d, geo_d.shape[-1], 1), send_d, n, eye,
+        e, tape = M.forward(o, wd[0], o.gather(code_d, wd[1]), edge, o._cols(geo_d, geo_d.shape[-1], 1), send_d, n, eye,
                             ol=ol, edge_l=edge_l, eye_l=eye_l, oe=oe)
         grbf, gcut, ggeo = M.backward(o, wd[0], tape, ones, table_d, n, d, eye, ol=ol, eye_l=eye_l, oe=oe)
         return e, o._sum([o.cast(g) for g in grbf]), o._sum([o.cast(g) for g in gcut]), ggeo
 
-    def run(z, rbf, cut, geo, send, table, n, d):
+    def run(code, rbf, cut, geo, send, table, n, d):
         if (n, d) not in shapes:
             o = TtOps(dev, n, d, units, dtype=ttnn.float32, ttnn=ttnn)
             ol = o if layer_dtype in (None, ttnn.float32) else TtOps(dev, n, d, units, dtype=layer_dtype, ttnn=ttnn)
             oe = ol if edge_dtype in (None, ol.dtype) else TtOps(dev, n, d, units, dtype=edge_dtype, ttnn=ttnn)
             eye = torch.eye(3).reshape(3, 3, 1, 1).expand(3, 3, n, units)
             shapes[n, d] = o, ol, oe, o.up(eye), ol.up(eye), o.up(torch.ones(1, 1, n, 1))
-            wd or wd.append(model_to_device(o, ol, w, oe=oe))
+            wd or wd.extend([model_to_device(o, ol, w, oe=oe), o.up(pair)])
         o, ol, oe, eye, eye_l, ones = shapes[n, d]
         if not trace or ttnn.__name__ != "ttnn":
-            e, grbf, gcut, ggeo = _step(o, ol, oe, eye, eye_l, ones, o.up(z), o.up(rbf), o.up(cut), o.up(geo),
+            e, grbf, gcut, ggeo = _step(o, ol, oe, eye, eye_l, ones, o.index(code), o.up(rbf), o.up(cut), o.up(geo),
                                         o.index(send), o.index(table), n, d)
         else:
             key = (n, d, int(table.shape[0]))
-            hosts = [z.float().contiguous(), rbf.float().contiguous(), cut.float().contiguous(),
+            hosts = [code.to(torch.int32).contiguous(), rbf.float().contiguous(), cut.float().contiguous(),
                      geo.float().contiguous(), send.to(torch.int32).contiguous(), table.to(torch.int32).contiguous()]
             if key not in traces:
-                ins = [o.up(z), o.up(rbf), o.up(cut), o.up(geo), o.index(send), o.index(table)]
+                ins = [o.index(code), o.up(rbf), o.up(cut), o.up(geo), o.index(send), o.index(table)]
                 _step(o, ol, oe, eye, eye_l, ones, *ins, n, d)
                 ttnn.synchronize_device(dev)
                 tid = ttnn.begin_trace_capture(dev, cq_id=0)

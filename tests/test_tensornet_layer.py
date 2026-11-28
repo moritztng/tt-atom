@@ -255,7 +255,7 @@ def test_potential_without_matgl_graph(tmp_path):
     torch.save(P.export(pot), tmp_path / "bundle.pt")
     bundle = torch.load(tmp_path / "bundle.pt", weights_only=True)
     e, f = P.evaluate(bundle, atoms)
-    e_tt, f_tt = P.evaluate(bundle, atoms, runner(None, bundle["w"], bundle["units"], ttnn=FakeTtnn))
+    e_tt, f_tt = P.evaluate(bundle, atoms, runner(None, bundle["w"], bundle["pair"].flatten(0, 1), bundle["units"], ttnn=FakeTtnn))
     # the card's op bookkeeping on the stand-in; inputs go up as float32, hence 1e-7
     assert abs(e_tt - e) < 1e-7 * len(atoms) and np.abs(f_tt - f).max() < 1e-6
     assert abs(e - ref.get_potential_energy()) < 1e-7 * len(atoms)   # matgl's own offsets pass through float32

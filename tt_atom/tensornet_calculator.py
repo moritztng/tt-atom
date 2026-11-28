@@ -21,7 +21,7 @@ class TensorNetCalculator(DeviceCalculator):
 
         super().__init__(device=device, device_id=device_id, trace_region_size=trace_region_size if trace else 0, **kwargs)
         self.bundle = bundle if isinstance(bundle, dict) else torch.load(bundle, weights_only=True)
-        self.run = runner(self.device, self.bundle["w"], self.bundle["units"], layer_dtype=layer_dtype,
+        self.run = runner(self.device, self.bundle["w"], self.bundle["pair"].flatten(0, 1), self.bundle["units"], layer_dtype=layer_dtype,
                           edge_dtype=edge_dtype, trace=trace)
         self.neighbours = Neighbours(skin)
 

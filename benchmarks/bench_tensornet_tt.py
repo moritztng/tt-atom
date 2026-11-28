@@ -70,7 +70,7 @@ def main():
     torch.set_num_threads(1)
     calc, nodes, sampler, prof = None, [], None, None
     if args.cpu:
-        inner = P.torch_run(bundle["w"], bundle["units"])
+        inner = P.torch_run(bundle["w"], bundle["pair"].flatten(0, 1), bundle["units"])
     else:
         import ttnn
         from bench_orb_perf_dollar_tt import AiclkSampler as sampler

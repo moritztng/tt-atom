@@ -28,32 +28,31 @@ class Neighbours:
         return torch.from_numpy(np.stack([i[keep], j[keep]])).long(), torch.from_numpy(off[keep]).double()
 
 
-def torch_run(w, units, dtype=torch.float64):
-    """The network on the float64 reference backend: slot inputs -> (atomic energies [N], edge gradients)."""
-    def run(z, rbf, cut, geo, send, table, n, d):
+def torch_run(w, pair, units, dtype=torch.float64):
+    """The network on the float64 reference backend: slot inputs -> (atomic energies [N], edge gradients). `pair`
+    [P, U] is the species part of an edge's message for every pair of species; a slot names its row."""
+    def run(code, rbf, cut, geo, send, table, n, d):
         eye = torch.eye(3, dtype=dtype).reshape(3, 3, 1, 1).expand(3, 3, n, units)
-        en, tape = M.forward(L.TorchOps, w, z, (rbf, cut), list(geo.split(1, -1)), send, n, eye)
+        en, tape = M.forward(L.TorchOps, w, pair[code], (rbf, cut), list(geo.split(1, -1)), send, n, eye)
         grbf, gcut, ggeo = M.backward(L.TorchOps, w, tape, torch.ones_like(en), table, n, d, eye)
         return en.reshape(-1), sum(grbf), sum(gcut), ggeo
     return run
 
 
-def energy_forces(run, pair, atoms, cutoff, max_n, scale=1.0, shift=0.0, min_width=32, own=False, neighbours=None):
-    """(energy in eV, forces [N, 3] in eV/A). `pair(edge_index)` is the species part of each edge's message [E, U];
+def energy_forces(run, code, atoms, cutoff, max_n, scale=1.0, shift=0.0, min_width=32, own=False, neighbours=None):
+    """(energy in eV, forces [N, 3] in eV/A). `code(edge_index)` is each edge's row [E] in the run's species-pair table;
     scale and shift are the model's energy normalisation, shift already summed over the atoms. `neighbours` is a
     Neighbours to keep between calls; without one the list is built afresh."""
     n, (ei, off) = -(-len(atoms) // 32) * 32, (neighbours or Neighbours())(atoms, cutoff)   # whole tiles of rows; a pad atom has no edge
     edge, send, table, d = L.slots(ei, n, min_width=min_width, own=own)
     real = edge < ei.shape[1]
-    edge = edge.clamp(max=ei.shape[1] - 1)                  # a pad slot repeats the last edge and is zeroed below
+    edge = edge.clamp(max=ei.shape[1] - 1)                  # a pad slot repeats the last edge with a zero cutoff
     ei, mask = ei[:, edge], real[:, None].double()
     pos = torch.from_numpy(atoms.positions).double().requires_grad_(True)
     vec = pos[ei[1]] + off[edge] - pos[ei[0]]               # the geometry in slot order, [S, ...]
     r = vec.norm(dim=1)
     rbf, cut, geo = (mask * t for t in (E.radial(r, cutoff, max_n), E.cosine_cutoff(r, cutoff), E.geometry(vec)))
-    z = pair(ei)
-    z[~real] = 0
-    en, grbf, gcut, ggeo = run(z, rbf.detach(), cut.detach(), geo.detach(), send, table, n, d)
+    en, grbf, gcut, ggeo = run(code(ei), rbf.detach(), cut.detach(), geo.detach(), send, table, n, d)
     grad = torch.autograd.grad((rbf * grbf.double()).sum() + (cut * gcut.double()).sum() + (geo * ggeo.double()).sum(), pos)[0]
     return scale * float(en.double()[:len(atoms)].sum()) + shift, -(scale * grad).numpy()
 
@@ -72,6 +71,7 @@ def export(pot, own=False):
 def evaluate(bundle, atoms, run=None, neighbours=None):
     """(energy in eV, forces in eV/A) of an ase.Atoms from an exported bundle; `run` defaults to the float64 backend."""
     z = torch.tensor([bundle["elements"].index(s) for s in atoms.get_chemical_symbols()])
-    return energy_forces(run or torch_run(bundle["w"], bundle["units"]), lambda ei: bundle["pair"][z[ei[0]], z[ei[1]]], atoms,
+    t = len(bundle["elements"])
+    return energy_forces(run or torch_run(bundle["w"], bundle["pair"].flatten(0, 1), bundle["units"]), lambda ei: z[ei[0]] * t + z[ei[1]], atoms,
                          bundle["cutoff"], bundle["max_n"], scale=bundle["scale"], shift=bundle["mean"] + float(bundle["refs"][z].sum()),
                          own=bundle["own"], neighbours=neighbours)
