@@ -77,25 +77,20 @@ class TtOps:
         return self.tt.concat([self.tt.concat(planes[3 * i:3 * i + 3], dim=1) for i in range(3)], dim=0)
 
     def t(self, x):
-        return self.stack([self.comp(x, j, i) for i in range(3) for j in range(3)])
+        return self.tt.permute(x, (1, 0, 2, 3))
 
     def csum(self, x):
-        out = None
-        for i in range(3):
-            for j in range(3):
-                c = self.comp(x, i, j)
-                out = c if out is None else self.tt.add(out, c)
-        return out
+        tt, n, u = self.tt, self.n, self.u
+        r = [tt.slice(x, [i, 0, 0, 0], [i + 1, 3, n, u]) for i in range(3)]
+        row = tt.add(tt.add(r[0], r[1]), r[2])
+        c = [tt.slice(row, [0, j, 0, 0], [1, j + 1, n, u]) for j in range(3)]
+        return tt.add(tt.add(c[0], c[1]), c[2])
 
     def mat(self, a, b):
-        rows = []
-        for i in range(3):
-            acc = None
-            for j in range(3):
-                term = self.tt.multiply(self.tt.slice(b, [j, 0, 0, 0], [j + 1, 3, self.n, self.u]), self.comp(a, i, j))
-                acc = term if acc is None else self.tt.add(acc, term)
-            rows.append(acc)
-        return self.tt.concat(rows, dim=0)
+        tt, n, u = self.tt, self.n, self.u
+        ac = [tt.slice(a, [0, j, 0, 0], [3, j + 1, n, u]) for j in range(3)]
+        br = [tt.slice(b, [j, 0, 0, 0], [j + 1, 3, n, u]) for j in range(3)]
+        return tt.add(tt.add(tt.multiply(ac[0], br[0]), tt.multiply(ac[1], br[1])), tt.multiply(ac[2], br[2]))
 
     def rows(self, parts):
         flat = [self.tt.reshape(self.comp(p, i, j), (self.n, self.u)) for p in parts for i in range(3) for j in range(3)]
