@@ -19,7 +19,8 @@ def weights(emb, dtype=torch.float64):
     sc = [lin(l) for l in emb.linears_scalar]
     sc[1] = (sc[1][0][:, order].contiguous(), sc[1][1][order].contiguous())
     node = [l.weight.detach().to(dtype).T.contiguous() for l in emb.linears_tensor]
-    return {"proj": proj, "proj_t": [wt.T.contiguous() for wt, _ in proj], "scalar": sc,
+    # reverse of a projection: [W^T | b], so one product gives the gradient of the basis and of the bias term
+    return {"proj": proj, "proj_t": [torch.cat([wt.T, b[:, None]], 1).contiguous() for wt, b in proj], "scalar": sc,
             "scalar_t": [wt.T.contiguous() for wt, _ in sc], "node": node, "node_t": [wt.T.contiguous() for wt in node],
             "ln": (emb.init_norm.weight.detach().to(dtype), emb.init_norm.bias.detach().to(dtype))}
 
@@ -102,7 +103,7 @@ def forward(o, w, z, rbf, cut, geo, n):
     f = o.split(h, 3)                                                         # [1, 1, N, U] per part
     lp = [o.linear(p, wt) for p, wt in zip(parts, w["node"])]
     out = o.add(o.add(o.mul(lp[0], f[0]), o.mul(lp[1], f[1])), o.mul(lp[2], f[2]))
-    return out, dict(lin=lin, zw=zw, z=z, cut=cut, geo=geo, x0=x0, ln=ln, pre=pre, f=f, lp=lp)
+    return out, dict(rbf=rbf, zw=zw, z=z, cut=cut, geo=geo, x0=x0, ln=ln, pre=pre, f=f, lp=lp)
 
 
 def backward(o, w, t, g_out, d):
@@ -117,9 +118,9 @@ def backward(o, w, t, g_out, d):
     g_zws = [blocks[0],
              _add_all(o, [o.mul(blocks[k + 1], t["geo"][k]) for k in range(3)]),
              _add_all(o, [o.mul(blocks[k + 1], t["geo"][k]) for k in range(3, 8)])]
-    g_rbf, g_cut = None, None
-    for p in range(3):
-        g_w = o.mul(g_zws[p], t["z"])
-        gc, gr = o.usum(o.mul(g_w, t["lin"][p])), o.linear(o.mul(g_w, t["cut"]), w["proj_t"][p])
-        g_cut, g_rbf = (gc, gr) if g_cut is None else (o.add(g_cut, gc), o.add(g_rbf, gr))
-    return g_rbf, g_cut, o.cat(g_geo)
+    # zw = (rbf W + b) cut z, so with h = (g z) [W^T | b], [S, R + 1]: g_rbf = cut h[:, :R], g_cut = h[:, :R] . rbf + h[:, R]
+    h = _add_all(o, [o.linear(o.mul(g_zws[p], t["z"]), w["proj_t"][p]) for p in range(3)])
+    r = t["rbf"].shape[-1]
+    h, cols = o.split(h, r + 1), o.split(t["rbf"], r)
+    g_cut = _add_all(o, [o.mul(a, b) for a, b in zip(h, cols)] + [h[r]])
+    return o.mul(o.cat(h[:r]), t["cut"]), g_cut, o.cat(g_geo)
