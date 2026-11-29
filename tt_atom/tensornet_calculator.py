@@ -1,7 +1,6 @@
 """ASE calculator for TensorNet on one TT device (energy and forces)."""
 from __future__ import annotations
 
-import torch
 from ase.calculators.calculator import all_changes
 
 from .ase_base import DeviceCalculator
@@ -16,11 +15,11 @@ class TensorNetCalculator(DeviceCalculator):
         builds the geometry in float64 on every call; the network runs on the card in float32 (``layer_dtype`` sets the
         interaction layers' own dtype; ``edge_dtype`` narrows the [S, 9 U] edge traffic). The neighbour list is exact
         on every call and is rebuilt only once an atom has moved ``skin`` / 2 A since the last build."""
-        from .tensornet.potential import Neighbours
+        from .tensornet.potential import Neighbours, load
         from .tensornet.tt_ops import runner
 
         super().__init__(device=device, device_id=device_id, trace_region_size=trace_region_size if trace else 0, **kwargs)
-        self.bundle = bundle if isinstance(bundle, dict) else torch.load(bundle, weights_only=True)
+        self.bundle = load(bundle)
         self.run = runner(self.device, self.bundle["w"], self.bundle["pair"].flatten(0, 1), self.bundle["units"], layer_dtype=layer_dtype,
                           edge_dtype=edge_dtype, trace=trace)
         self.neighbours = Neighbours(skin)

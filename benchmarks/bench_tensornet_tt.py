@@ -91,7 +91,7 @@ def main():
     ap.add_argument("--eager", action="store_true", help="disable trace capture/replay")
     ap.add_argument("--profile", action="store_true", help="device-synced inclusive time per backend method (slows the step)")
     args = ap.parse_args()
-    bundle, rng = torch.load(args.bundle, weights_only=True), np.random.default_rng(0)
+    bundle, rng = P.load(args.bundle), np.random.default_rng(0)
     torch.set_num_threads(1)
     calc, nodes, sampler, prof = None, [], None, None
     if args.cpu:
