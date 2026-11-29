@@ -14,7 +14,7 @@ import os
 
 import torch
 
-from .device import bf8_edge, compute_kernel_config, device_ede, to_dev
+from .device import bf8_edge, compute_kernel_config, device_ede, require_uma_kernels, to_dev
 from .norm import RMSNormSH
 from .edgewise import Edgewise
 from .grid import GridAtomwise
@@ -168,6 +168,7 @@ class Backbone:
     def __init__(self, weights, device, cfg, to_grid_mat, from_grid_mat, *, fast=False):
         import ttnn
 
+        require_uma_kernels()
         self.ttnn = ttnn
         self.device = device
         self.cfg = cfg
