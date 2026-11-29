@@ -79,6 +79,19 @@ def flag(env: str, *, default_on: bool) -> bool:
     return _flag(env, default_on=default_on, cap=True)
 
 
+def require_uma_kernels() -> None:
+    """Raise unless the installed ttnn carries UMA's rotation kernels.
+
+    UMA's per-edge Wigner rotation has no stock-ttnn path (see ``rotation.py``), so a pip ``ttnn``
+    wheel cannot run it. Checked before a device is opened, so the user reads this instead of an
+    ``AttributeError`` from inside the first forward."""
+    if not _cap("fused_rotate", "fused_rotate_gc"):
+        raise RuntimeError(
+            "UMA needs a source tt-metal build with the fused_rotate op, and the installed ttnn "
+            "does not have it. Build the pinned tt-metal commit from the README Install section, "
+            "or use Orb-v3, MACE or TensorNet, which run on the stock ttnn wheel.")
+
+
 def device_ede() -> bool:
     """Whether the edge-degree embedding (node init) is computed on device inside the trace.
 
