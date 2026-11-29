@@ -30,14 +30,27 @@ def pair(emb, z, edge_index, dtype=torch.float64):
     return torch.cat([x[edge_index[0]], x[edge_index[1]]], -1) @ emb.emb2.weight.detach().to(dtype).T + emb.emb2.bias.detach().to(dtype)
 
 
-def radial(r, cutoff, max_n):
+def _trig(r, cutoff):
+    """sin and cos of pi r / cutoff, the one angle the radial basis and the cutoff are both built from."""
+    x = torch.pi * r / cutoff
+    return torch.sin(x), torch.cos(x)
+
+
+def radial(r, cutoff, max_n, trig=None):
     """Distances [E] -> ([E, max_n], its derivative in r): matgl's smooth spherical Bessel basis (Kocer's
-    orthogonalised sinc pairs). The orthogonalisation is linear, so the derivative goes through the same recursion."""
+    orthogonalised sinc pairs). The orthogonalisation is linear, so the derivative goes through the same recursion.
+    The basis needs sin and cos of the first max_n + 1 multiples of pi r / cutoff: the angle-addition recurrence
+    gives them from one sin and one cos per edge."""
+    s1, c1 = trig or _trig(r, cutoff)
+    s, c = [s1], [c1]
+    for _ in range(max_n):
+        s, c = s + [s[-1] * c1 + c[-1] * s1], c + [c[-1] * c1 - s[-1] * s1]
+    m = torch.arange(1, max_n + 2, dtype=r.dtype)
+    sinc = torch.stack(s, 1) / (r[:, None] * m * torch.pi / cutoff)                           # [E, max_n + 1]
+    dsinc = (torch.stack(c, 1) - sinc) / r[:, None]
     k = torch.arange(max_n, dtype=r.dtype)
-    c = (-1) ** k * 2 ** 0.5 * torch.pi / cutoff ** 1.5 * (k + 1) * (k + 2) / torch.sqrt((k + 1) ** 2 + (k + 2) ** 2)
-    x = r[:, None, None] * torch.stack([k + 1, k + 2], 1) * torch.pi / cutoff                 # [E, max_n, 2]
-    sinc = torch.sin(x) / x
-    f = torch.stack([c * sinc.sum(2), c * (torch.cos(x) - sinc).sum(2) / r[:, None]])         # value, d/dr
+    coef = (-1) ** k * 2 ** 0.5 * torch.pi / cutoff ** 1.5 * (k + 1) * (k + 2) / torch.sqrt((k + 1) ** 2 + (k + 2) ** 2)
+    f = torch.stack([coef * (sinc[:, :-1] + sinc[:, 1:]), coef * (dsinc[:, :-1] + dsinc[:, 1:])])   # value, d/dr
     e = k ** 2 * (k + 2) ** 2 / (4 * (k + 1) ** 4 + 1)
     d, g = [1.0], [f[..., 0]]
     for i in range(1, max_n):
@@ -46,10 +59,10 @@ def radial(r, cutoff, max_n):
     return torch.stack(g, 2).unbind(0)
 
 
-def cosine_cutoff(r, cutoff):
+def cosine_cutoff(r, cutoff, trig=None):
     """Distances [E] inside the cutoff -> ([E, 1], its derivative in r)."""
-    x = torch.pi * r[:, None] / cutoff
-    return 0.5 * (torch.cos(x) + 1), -0.5 * torch.pi / cutoff * torch.sin(x)
+    s, c = trig or _trig(r, cutoff)
+    return 0.5 * (c[:, None] + 1), -0.5 * torch.pi / cutoff * s[:, None]
 
 
 def geometry(v):
