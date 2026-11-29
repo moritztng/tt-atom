@@ -39,7 +39,8 @@ def test_fold_only_present_elements(g):  # noqa: F811
     local = torch.searchsorted(present, el)
     for (Tf, p, l), (Ts, _, _) in zip(full, sub):
         assert Ts.shape[0] == len(present)
-        assert torch.equal(dense.symmetric_contraction(x, el, Tf, p, l), dense.symmetric_contraction(x, local, Ts, p, l))
+        a, b = dense.symmetric_contraction(x, el, Tf, p, l), dense.symmetric_contraction(x, local, Ts, p, l)
+        assert (a - b).abs().max() < 1e-12 * a.abs().max()   # the BLAS may sum the two table sizes in a different order
 
 
 @pytest.mark.parametrize("irreps", [[(128, 0)], [(128, 0), (128, 1)]])  # MP-0b3 layer 0 and layer 1 inputs
