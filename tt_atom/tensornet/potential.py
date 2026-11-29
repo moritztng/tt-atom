@@ -84,7 +84,7 @@ def export(pot, own=False):
             "scale": float(pot.data_std), "mean": float(pot.data_mean), "refs": pot.element_refs.property_offset.detach().double(), "own": own, "layout": LAYOUT}
 
 
-LAYOUT = 2   # of the exported weights; a bundle saved under another layout is refused instead of misread
+LAYOUT = 3   # of the exported weights; a bundle saved under another layout is refused instead of misread
 
 
 def load(bundle):

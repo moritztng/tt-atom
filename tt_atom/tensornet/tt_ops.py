@@ -5,6 +5,7 @@ import torch
 
 from .. import device as D
 from .. import scatter as SC
+from .layer import Q2
 
 
 class TtOps:
@@ -134,11 +135,13 @@ class TtOps:
     def unpack9_msg(self, r):
         tt, n, u = self.tt, self.n, self.u
         c = [tt.reshape(t, (1, 1, n, u)) for t in self._cols(r, 9, u)]
-        i0, a01, a02, a12, s00, s11, s01, s02, s12 = c
+        i0, a01, a02, a12, q1, q2, s01, s02, s12 = c
+        t = tt.multiply(q2, Q2)
+        b = tt.add(i0, t)
         return self.stack([
-            tt.add(i0, s00), tt.add(a01, s01), tt.add(a02, s02),
-            tt.subtract(s01, a01), tt.add(i0, s11), tt.add(a12, s12),
-            tt.subtract(s02, a02), tt.subtract(s12, a12), tt.subtract(tt.subtract(i0, s00), s11),
+            tt.add(b, q1), tt.add(a01, s01), tt.add(a02, s02),
+            tt.subtract(s01, a01), tt.subtract(b, q1), tt.add(a12, s12),
+            tt.subtract(s02, a02), tt.subtract(s12, a12), tt.subtract(i0, tt.add(t, t)),
         ])
 
     def pack9_msg(self, g):
@@ -147,10 +150,11 @@ class TtOps:
         g00, g01, g02 = c(0, 0), c(0, 1), c(0, 2)
         g10, g11, g12 = c(1, 0), c(1, 1), c(1, 2)
         g20, g21, g22 = c(2, 0), c(2, 1), c(2, 2)
+        s = tt.add(g00, g11)
         return tt.concat([
-            tt.add(tt.add(g00, g11), g22),
+            tt.add(s, g22),
             tt.subtract(g01, g10), tt.subtract(g02, g20), tt.subtract(g12, g21),
-            tt.subtract(g00, g22), tt.subtract(g11, g22),
+            tt.subtract(g00, g11), tt.multiply(tt.subtract(s, tt.add(g22, g22)), Q2),
             tt.add(g01, g10), tt.add(g02, g20), tt.add(g12, g21),
         ], dim=1)
 

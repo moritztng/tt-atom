@@ -78,16 +78,18 @@ def check(mod, want_fn, ei, r, rbf, x, backend, own):
     eye, one = torch.eye(3, dtype=torch.float64).reshape(3, 3, 1, 1).expand(3, 3, n, x.shape[1]), 1.0
     w = L.weights(mod) if backend == "torch" else to_device(o, L.weights(mod))
     to_c = lambda t: t.detach().permute(2, 3, 0, 1)                     # [N, U, 3, 3] -> [3, 3, N, U]
+    # the device backend sends weights up as float32, and a node weight over its basis norm 3 is not a float32
+    tol = dict(rtol=1e-9, atol=1e-12) if backend == "torch" else dict(rtol=1e-6, atol=1e-6)
     got, tape = L.forward(o, w, to_c(x), pad(rbf.detach()), pad(cut.detach()[:, None]), send, n, eye, one)
-    assert torch.allclose(got.permute(2, 3, 0, 1), want, rtol=1e-10, atol=1e-12)
+    assert torch.allclose(got.permute(2, 3, 0, 1), want, **tol)
 
     gx, grbf, gcut = L.backward(o, w, tape, to_c(g_out), table, n, d, eye)
     real = edge < ei.shape[1]
     unpad = lambda t: torch.zeros(ei.shape[1], *t.shape[1:], dtype=t.dtype).index_copy(0, edge[real], t[real])
-    assert torch.allclose(gx.permute(2, 3, 0, 1), wx, rtol=1e-9, atol=1e-12)
-    assert torch.allclose(unpad(grbf), wrbf, rtol=1e-9, atol=1e-12)
+    assert torch.allclose(gx.permute(2, 3, 0, 1), wx, **tol)
+    assert torch.allclose(unpad(grbf), wrbf, **tol)
     dcut = torch.autograd.grad(cut.sum(), r)[0]
-    assert torch.allclose(unpad(gcut).sum(-1) * dcut, wr, rtol=1e-9, atol=1e-12)
+    assert torch.allclose(unpad(gcut).sum(-1) * dcut, wr, **tol)
 
 
 @pytest.mark.skipif(OLD, reason="needs matgl >= 3")
