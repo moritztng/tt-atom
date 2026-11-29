@@ -78,10 +78,9 @@ class TorchOps:
         return list(r.reshape(n, k, 3, 3, -1).permute(1, 2, 3, 0, 4))
 
     @staticmethod
-    def pack9(parts):                              # three [3, 3, N, U] (I, A, S) -> [N, 9 U] compact 1+3+5
-        i, a, s = parts
-        planes = [i[0, 0], a[0, 1], a[0, 2], a[1, 2], s[0, 0], s[1, 1], s[0, 1], s[0, 2], s[1, 2]]
-        return torch.cat(planes, -1)
+    def linear9(r, ws):                            # [N, 9 U] compact 1+3+5, one weight per part
+        c = r.chunk(9, -1)
+        return torch.cat([c[0] @ ws[0], *(x @ ws[1] for x in c[1:4]), *(x @ ws[2] for x in c[4:])], -1)
 
     @staticmethod
     def unpack9_msg(r):                            # [N, 9 U] -> [3, 3, N, U]
@@ -99,15 +98,6 @@ class TorchOps:
             g[0, 0] - g[2, 2], g[1, 1] - g[2, 2],
             g[0, 1] + g[1, 0], g[0, 2] + g[2, 0], g[1, 2] + g[2, 1],
         ], -1)
-
-    @staticmethod
-    def unpack9_parts(r):                          # [N, 9 U] -> three [3, 3, N, U] (adjoint of pack9)
-        c = list(r.chunk(9, -1))
-        z = torch.zeros_like(c[0])
-        g_i = torch.stack([torch.stack([c[0], z, z], 0), torch.stack([z, z, z], 0), torch.stack([z, z, z], 0)], 0)
-        g_a = torch.stack([torch.stack([z, c[1], c[2]], 0), torch.stack([z, z, c[3]], 0), torch.stack([z, z, z], 0)], 0)
-        g_s = torch.stack([torch.stack([c[4], c[6], c[7]], 0), torch.stack([z, c[5], c[8]], 0), torch.stack([z, z, z], 0)], 0)
-        return [g_i, g_a, g_s]
 
     @staticmethod
     def unpack9_embed(r):                          # [N, 9 U] -> three [3, 3, N, U] (I, A, S)
@@ -237,6 +227,26 @@ def decompose_t(o, gi, ga, gs, eye):
     return o.add(o.add(o.scale(o.sub(ga, o.t(ga)), 0.5), o.scale(o.add(gs, o.t(gs)), 0.5)), tr)
 
 
+def mix(o, r):
+    """[N, 9 U] between a node tensor's two compact forms: component sums and differences (what pack9_msg writes)
+    -> the independent components of its scalar, skew and traceless parts, 1 + 3 + 5 (what unpack9_msg reads).
+    It is its own transpose, so the same map carries gradients the other way."""
+    c = o.split(r, 9)
+    third = o.scale(o.add(c[4], c[5]), 1 / 3)
+    return o.cat([o.scale(c[0], 1 / 3), *(o.scale(x, 0.5) for x in c[1:4]), o.sub(c[4], third), o.sub(c[5], third),
+                  *(o.scale(x, 0.5) for x in c[6:])])
+
+
+def node_linear(o, x, ws):
+    """The three part linears of a node tensor on its 9 independent components -> compact [N, 9 U]."""
+    return o.linear9(mix(o, o.pack9_msg(x)), ws)
+
+
+def node_linear_t(o, g, ws_t):
+    """Reverse of node_linear: gradient of the compact rows -> gradient of the node tensor."""
+    return o.unpack9_msg(mix(o, o.linear9(g, ws_t)))
+
+
 def forward(o, w, x, rbf, cut, send, n, eye, one, oe=None):
     """x [3, 3, N, U], rbf [S, R], cut [S, 1], send [S] sender node of each slot. Returns (out, tape).
     Optional `oe` runs the [S, 9 U] edge gather/product in a narrower dtype while `o` keeps the residual stream."""
@@ -251,15 +261,14 @@ def forward(o, w, x, rbf, cut, send, n, eye, one, oe=None):
 
     t["x"], t["rn"] = x, o.recip(o.add(o.csum(o.mul(x, x)), one))
     xn = o.mul(x, t["rn"])
-    parts = [o.linear(p, wt) for p, wt in zip(decompose(o, xn, eye), w["node"][:3])]
-    y = o.add(o.add(parts[0], parts[1]), parts[2])
-    g = oe.gather(send, oe.cast(o.pack9(parts)))                         # [S, 9 U]
+    r = node_linear(o, xn, w["node"][:3])
+    y = o.unpack9_msg(r)
+    g = oe.gather(send, oe.cast(r))                                   # [S, 9 U]
     msg = o.unpack9_msg(o.slot_sum(oe.mul(g, f), n))
     c = o.add(o.mat(msg, y), o.mat(y, msg))
     rc = o.recip(o.add(o.csum(o.mul(c, c)), one))
     cn = o.mul(c, rc)
-    dparts = [o.linear(p, wt) for p, wt in zip(decompose(o, cn, eye), w["node"][3:])]
-    dx = o.add(o.add(dparts[0], dparts[1]), dparts[2])
+    dx = o.unpack9_msg(node_linear(o, cn, w["node"][3:]))
     t.update(xn=xn, y=y, g=g, f=f, msg=msg, c=c, rc=rc, cn=cn, dx=dx)
     return o.add(o.add(xn, dx), o.mat(dx, dx)), t
 
@@ -274,15 +283,15 @@ def backward(o, w, t, g_out, send_table, n, d, eye, oe=None):
     oe = oe or o
     dx, y, msg = t["dx"], t["y"], t["msg"]
     g_dx = o.add(g_out, o.add(o.mat(g_out, o.t(dx)), o.mat(o.t(dx), g_out)))
-    g_cn = decompose_t(o, *[o.linear(g_dx, wt_t) for wt_t in w["node_t"][3:]], eye)
+    g_cn = node_linear_t(o, o.pack9_msg(g_dx), w["node_t"][3:])
     g_c = _unnorm(o, g_cn, t["c"], t["cn"], t["rc"])
     g_msg = o.add(o.mat(g_c, o.t(y)), o.mat(o.t(y), g_c))
     g_y = o.add(o.mat(o.t(msg), g_c), o.mat(g_c, o.t(msg)))
 
     g_m = oe.slot_spread(oe.cast(o.pack9_msg(g_msg)), d)                 # [S, 9 U]
     g_f = oe.fold9(oe.mul(t["g"], g_m))
-    g_parts = o.unpack9_parts(o.cast(oe.scatter(oe.mul(t["f"], g_m), send_table, n)))
-    g_xn = decompose_t(o, *[o.linear(o.add(gp, g_y), wt_t) for gp, wt_t in zip(g_parts, w["node_t"][:3])], eye)
+    g_r = o.add(o.cast(oe.scatter(oe.mul(t["f"], g_m), send_table, n)), o.pack9_msg(g_y))
+    g_xn = node_linear_t(o, g_r, w["node_t"][:3])
     g_x = _unnorm(o, o.add(g_xn, g_out), t["x"], t["xn"], t["rn"])
 
     g_cut = oe.mul(g_f, t["h"])

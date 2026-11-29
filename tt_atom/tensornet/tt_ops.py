@@ -114,11 +114,14 @@ class TtOps:
             out = self.tt.add(out, x)
         return out
 
-    def pack9(self, parts):
-        i, a, s = parts
-        pl = lambda p, r, c: self.tt.reshape(self.comp(p, r, c), (self.n, self.u))
-        return self.tt.concat([pl(i, 0, 0), pl(a, 0, 1), pl(a, 0, 2), pl(a, 1, 2),
-                               pl(s, 0, 0), pl(s, 1, 1), pl(s, 0, 1), pl(s, 0, 2), pl(s, 1, 2)], dim=1)
+    def linear9(self, r, ws):
+        """One matmul per part: the part's component blocks stacked as rows."""
+        tt, n, u, c = self.tt, self.n, self.u, self._cols(r, 9, self.u)
+        out = [self.linear(c[0], ws[0])]
+        for lo, k, w in ((1, 3, ws[1]), (4, 5, ws[2])):
+            y = self.linear(tt.concat(c[lo:lo + k], dim=0), w)
+            out += [tt.slice(y, [i * n, 0], [(i + 1) * n, u]) for i in range(k)]
+        return tt.concat(out, dim=1)
 
     def unpack9_msg(self, r):
         tt, n, u = self.tt, self.n, self.u
@@ -142,15 +145,6 @@ class TtOps:
             tt.subtract(g00, g22), tt.subtract(g11, g22),
             tt.add(g01, g10), tt.add(g02, g20), tt.add(g12, g21),
         ], dim=1)
-
-    def unpack9_parts(self, r):
-        tt, n, u, z = self.tt, self.n, self.u, self._zero
-        c = [tt.reshape(t, (1, 1, n, u)) for t in self._cols(r, 9, u)]
-        return [
-            self.stack([c[0], z, z, z, z, z, z, z, z]),
-            self.stack([z, c[1], c[2], z, z, c[3], z, z, z]),
-            self.stack([c[4], c[6], c[7], z, c[5], c[8], z, z, z]),
-        ]
 
     def unpack9_embed(self, r):
         tt, n, u, z = self.tt, self.n, self.u, self._zero
@@ -209,9 +203,9 @@ class TtOps:
 
 
 def to_device(o, w, oe=None):
-    """Weights from layer.weights -> device tensors (node weights as [1, 1, U, U], biases as [1, out])."""
+    """Weights from layer.weights -> device tensors (biases as [1, out])."""
     oe = oe or o
-    node = lambda m: o.weight(m[None, None], block=False)
+    node = lambda m: o.weight(m, block=False)
     return {"edge": [(oe.weight(wt), oe.up(b[None])) for wt, b in w["edge"]],
             "edge_t": [oe.weight(m, block=False) for m in w["edge_t"]],
             "node": [node(m) for m in w["node"]], "node_t": [node(m) for m in w["node_t"]]}
