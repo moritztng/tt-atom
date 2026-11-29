@@ -196,6 +196,15 @@ class TtOps:
     def slot_spread(self, x, d):
         return self.tt.concat([x] * d, dim=0)
 
+    def mul_slots(self, x, m, d):
+        """The D slot blocks as a dim the node rows broadcast over: no [S, W] copy of them is written."""
+        tt, (n, w) = self.tt, m.shape
+        return tt.reshape(tt.multiply(tt.reshape(x, (1, d, n, w)), tt.reshape(m, (1, 1, n, w))), (d * n, w))
+
+    def mul_wide(self, a, b):
+        """slot_sum adds in float32, so the product is written there: nothing is rounded to bfloat16 and cast back."""
+        return self.tt.multiply(a, b, dtype=self.tt.float32)
+
     def scatter(self, x, table, n):
         width = x.shape[-1]
         out = SC.segment_sum(self.tt, x, table, table.shape[-1] // n, n, width)

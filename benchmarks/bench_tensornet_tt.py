@@ -50,6 +50,12 @@ def profile(dev):
         if callable(fn) and not name.startswith("_") and not isinstance(fn, (staticmethod, classmethod, property)):
             setattr(TtOps, name, wrap(name, fn))
 
+    # linear by the shape and dtype of its input and the form of its weight (see TtOps.weight)
+    lin = TtOps.linear
+    form = lambda w: ("rows" if not isinstance(w[0], tuple) else "blocks") if isinstance(w, list) else "split" if isinstance(w, tuple) else "plain"
+    TtOps.linear = lambda self, x, w, b=None: wrap(
+        f"linear[{x.shape[-2]}x{x.shape[-1]} {'f32' if x.dtype == ttnn.float32 else 'bf16'} {form(w)}]", lin)(self, x, w, b)
+
     # the bare ttnn ops the blocks call through the backend's attributes, split by operand size: edge [S, .] or node
     init = TtOps.__init__
 

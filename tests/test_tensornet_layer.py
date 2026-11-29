@@ -43,7 +43,8 @@ class FakeTtnn:
     """The ttnn calls TtOps makes, on torch float64: checks the slicing and concat bookkeeping without a card."""
     __name__ = "fake"
     bfloat16, float32, uint32, TILE_LAYOUT, ROW_MAJOR_LAYOUT = torch.float64, torch.float32, None, None, None
-    add, subtract, multiply, matmul = torch.add, torch.sub, torch.mul, lambda a, b, **k: a @ b
+    add, subtract, matmul = torch.add, torch.sub, lambda a, b, **k: a @ b
+    multiply = staticmethod(lambda a, b, dtype=None: a * b)
     silu, sigmoid, reciprocal, neg, reshape = torch.nn.functional.silu, torch.sigmoid, torch.reciprocal, torch.neg, torch.reshape
     concat, sum = (lambda xs, dim: torch.cat(xs, dim)), (lambda x, dim, keepdim=False: x.sum(dim, keepdim=keepdim))
     rsqrt = torch.rsqrt

@@ -141,6 +141,12 @@ class TorchOps:
         return x.repeat(d, 1)
 
     @staticmethod
+    def mul_slots(x, m, d):                        # [D N, W] times [N, W], the same node row in each of its D slots
+        return x * m.repeat(d, 1)
+
+    mul_wide = staticmethod(torch.mul)             # a product on its way into slot_sum
+
+    @staticmethod
     def scatter(x, table, n):                      # rows of x summed onto nodes; table [N D'] of row ids, len(x) = none
         pad = torch.cat([x, torch.zeros_like(x[:1])])
         return pad[table].reshape(n, -1, x.shape[-1]).sum(1)
@@ -264,7 +270,7 @@ def forward(o, w, x, rbf, cut, send, n, eye, one, oe=None):
     r = node_linear(o, xn, w["node"][:3])
     y = o.unpack9_msg(r)
     g = oe.gather(send, oe.cast(r))                                   # [S, 9 U]
-    msg = o.unpack9_msg(o.slot_sum(oe.mul(g, f), n))
+    msg = o.unpack9_msg(o.slot_sum(oe.mul_wide(g, f), n))
     c = o.add(o.mat(msg, y), o.mat(y, msg))
     rc = o.recip(o.add(o.csum(o.mul(c, c)), one))
     cn = o.mul(c, rc)
@@ -288,9 +294,9 @@ def backward(o, w, t, g_out, send_table, n, d, eye, oe=None):
     g_msg = o.add(o.mat(g_c, o.t(y)), o.mat(o.t(y), g_c))
     g_y = o.add(o.mat(o.t(msg), g_c), o.mat(g_c, o.t(msg)))
 
-    g_m = oe.slot_spread(oe.cast(o.pack9_msg(g_msg)), d)                 # [S, 9 U]
-    g_f = oe.fold9(oe.mul(t["g"], g_m))
-    g_r = o.add(o.cast(oe.scatter(oe.mul(t["f"], g_m), send_table, n)), o.pack9_msg(g_y))
+    g_m = oe.cast(o.pack9_msg(g_msg))                                    # [N, 9 U], every slot of a node reads its row
+    g_f = oe.fold9(oe.mul_slots(t["g"], g_m, d))
+    g_r = o.add(o.cast(oe.scatter(oe.mul_slots(t["f"], g_m, d), send_table, n)), o.pack9_msg(g_y))
     g_xn = node_linear_t(o, g_r, w["node_t"][:3])
     g_x = _unnorm(o, o.add(g_xn, g_out), t["x"], t["xn"], t["rn"])
 
