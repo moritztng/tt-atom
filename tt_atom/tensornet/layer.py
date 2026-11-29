@@ -11,6 +11,12 @@ import torch
 
 from ..scatter import build_gather
 
+# A node tensor's compact [N, 9 U] form holds its coefficients in an orthogonal basis of the 3x3 matrices: the
+# identity (squared norm 3), then e01 - e10, e02 - e20, e12 - e21, e00 - e11, Q2 (e00 + e11 - 2 e22), e01 + e10,
+# e02 + e20, e12 + e21 (squared norm 2 each). 1 + 3 + 5 = scalar, skew, traceless. With one norm per part,
+# projecting onto the basis is pack9_msg followed by a division that `weights` puts into the part's linear.
+Q2 = 3 ** -0.5
+
 
 class TorchOps:
     add, sub, mul = staticmethod(torch.add), staticmethod(torch.sub), staticmethod(torch.mul)
@@ -82,11 +88,12 @@ class TorchOps:
         return torch.cat([c[0] @ ws[0], *(x @ ws[1] for x in c[1:4]), *(x @ ws[2] for x in c[4:])], -1)
 
     @staticmethod
-    def unpack9_msg(r):                            # [N, 9 U] -> [3, 3, N, U]
-        i0, a01, a02, a12, s00, s11, s01, s02, s12 = r.chunk(9, -1)
-        row0 = torch.stack([i0 + s00, a01 + s01, a02 + s02], 0)
-        row1 = torch.stack([s01 - a01, i0 + s11, a12 + s12], 0)
-        row2 = torch.stack([s02 - a02, s12 - a12, i0 - s00 - s11], 0)
+    def unpack9_msg(r):                            # [N, 9 U] coefficients in MSG_BASIS -> [3, 3, N, U]
+        i0, a01, a02, a12, q1, q2, s01, s02, s12 = r.chunk(9, -1)
+        t = q2 * Q2
+        row0 = torch.stack([i0 + t + q1, a01 + s01, a02 + s02], 0)
+        row1 = torch.stack([s01 - a01, i0 + t - q1, a12 + s12], 0)
+        row2 = torch.stack([s02 - a02, s12 - a12, i0 - 2 * t], 0)
         return torch.stack([row0, row1, row2], 0)
 
     @staticmethod
@@ -94,7 +101,7 @@ class TorchOps:
         return torch.cat([
             g[0, 0] + g[1, 1] + g[2, 2],
             g[0, 1] - g[1, 0], g[0, 2] - g[2, 0], g[1, 2] - g[2, 1],
-            g[0, 0] - g[2, 2], g[1, 1] - g[2, 2],
+            g[0, 0] - g[1, 1], (g[0, 0] + g[1, 1] - 2 * g[2, 2]) * Q2,
             g[0, 1] + g[1, 0], g[0, 2] + g[2, 0], g[1, 2] + g[2, 1],
         ], -1)
 
@@ -149,12 +156,13 @@ class TorchOps:
 
 def weights(layer, dtype=torch.float64):
     """matgl TensorNetInteraction -> transposed weights. The last edge linear is reordered from matgl's
-    interleaved (unit, part) columns to three blocks of U, one per part (scalar, skew, traceless)."""
+    interleaved (unit, part) columns to three blocks of U, one per part (scalar, skew, traceless). The node
+    linears are divided by their part's squared basis norm."""
     u = layer.units
     order = torch.arange(3 * u).reshape(u, 3).T.reshape(-1)
     ws = [(l.weight.detach().to(dtype).T.contiguous(), l.bias.detach().to(dtype)) for l in layer.linears_scalar]
     ws[2] = (ws[2][0][:, order].contiguous(), ws[2][1][order].contiguous())
-    node = [l.weight.detach().to(dtype).T.contiguous() for l in layer.linears_tensor]
+    node = [(l.weight.detach().to(dtype).T / norm).contiguous() for l, norm in zip(layer.linears_tensor, (3, 2, 2) * 2)]
     return {"edge": ws, "node": node, "edge_t": [wt.T.contiguous() for wt, _ in ws],
             "node_t": [wt.T.contiguous() for wt in node]}
 
@@ -231,24 +239,14 @@ def decompose_t(o, gi, ga, gs, eye):
     return o.add(o.add(o.scale(o.sub(ga, o.t(ga)), 0.5), o.scale(o.add(gs, o.t(gs)), 0.5)), tr)
 
 
-def mix(o, r):
-    """[N, 9 U] between a node tensor's two compact forms: component sums and differences (what pack9_msg writes)
-    -> the independent components of its scalar, skew and traceless parts, 1 + 3 + 5 (what unpack9_msg reads).
-    It is its own transpose, so the same map carries gradients the other way."""
-    c = o.split(r, 9)
-    third = o.scale(o.add(c[4], c[5]), 1 / 3)
-    return o.cat([o.scale(c[0], 1 / 3), *(o.scale(x, 0.5) for x in c[1:4]), o.sub(c[4], third), o.sub(c[5], third),
-                  *(o.scale(x, 0.5) for x in c[6:])])
-
-
 def node_linear(o, x, ws):
     """The three part linears of a node tensor on its 9 independent components -> compact [N, 9 U]."""
-    return o.linear9(mix(o, o.pack9_msg(x)), ws)
+    return o.linear9(o.pack9_msg(x), ws)
 
 
 def node_linear_t(o, g, ws_t):
     """Reverse of node_linear: gradient of the compact rows -> gradient of the node tensor."""
-    return o.unpack9_msg(mix(o, o.linear9(g, ws_t)))
+    return o.unpack9_msg(o.linear9(g, ws_t))
 
 
 def forward(o, w, x, rbf, cut, send, n, eye, one, oe=None):
