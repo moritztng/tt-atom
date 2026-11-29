@@ -270,9 +270,31 @@ def test_skin_neighbour_list_is_exact():
 
     atoms, rng = bulk("Si", "diamond", a=5.43, cubic=True) * (3, 3, 3), np.random.default_rng(0)
     kept, builds = Neighbours(0.5), set()
-    pairs = lambda ei, off: sorted(zip(*ei.tolist(), map(tuple, (off * 1e6).round().tolist())))
+    pairs = lambda ei, off, memo: sorted(zip(*ei.tolist(), map(tuple, (off * 1e6).round().tolist())))
+    memos = set()
     for _ in range(24):
         atoms.positions += rng.normal(0, 0.03, atoms.positions.shape)
         assert pairs(*kept(atoms, 5.0)) == pairs(*Neighbours()(atoms, 5.0))
         builds.add(id(kept.pos))
+        memos.add(id(kept.out[2]))
     assert 1 < len(builds) < 12
+    assert len(builds) <= len(memos) < 24   # the memo is dropped when the pairs change, kept when they do not
+
+
+@pytest.mark.skipif(OLD, reason="needs matgl >= 3")
+def test_slot_memo_is_exact():
+    """Energies and forces through a kept list (slot layout reused while the pairs stand) equal a fresh evaluation."""
+    from ase.build import bulk
+
+    from tt_atom.tensornet import potential as P
+
+    bundle = P.export(matgl.load_model(MODEL).double())
+    atoms, rng, kept = bulk("Si", "diamond", a=5.43, cubic=True) * (2, 2, 2), np.random.default_rng(0), P.Neighbours(0.5)
+    reused = 0
+    for _ in range(6):
+        atoms.positions += rng.normal(0, 0.02, atoms.positions.shape)
+        before = kept.out[2] if kept.keep is not None else None
+        (e, f), (e0, f0) = P.evaluate(bundle, atoms, neighbours=kept), P.evaluate(bundle, atoms)
+        reused += kept.out[2] is before
+        assert abs(e - e0) < 1e-10 * abs(e0) and np.abs(f - f0).max() < 1e-10
+    assert reused

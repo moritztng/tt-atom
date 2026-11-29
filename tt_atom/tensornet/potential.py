@@ -16,16 +16,21 @@ class Neighbours:
     was built (or the cell changes); each call returns the pairs inside the cutoff, so the result is the exact list."""
 
     def __init__(self, skin=0.0):
-        self.skin, self.key = skin, None
+        self.skin, self.key, self.keep = skin, None, None
 
     def __call__(self, atoms, cutoff):
+        """(edge_index, shifts, memo). The memo dict lives as long as this exact set of pairs does, so what a caller
+        derives from the pairs alone (the slot layout) is built once per change of the list, not once per step."""
         pos, key = atoms.positions, (len(atoms), atoms.cell.array.tobytes(), atoms.pbc.tobytes(), cutoff)
         if key != self.key or ((pos - self.pos) ** 2).sum(1).max() > (self.skin / 2) ** 2:
             i, j, s = neighbor_list("ijS", atoms, cutoff + self.skin)
-            self.key, self.pos, self.list = key, pos.copy(), (i, j, s @ atoms.cell.array)
+            self.key, self.pos, self.list, self.keep = key, pos.copy(), (i, j, s @ atoms.cell.array), None
         i, j, off = self.list
         keep = ((pos[j] + off - pos[i]) ** 2).sum(1) < cutoff ** 2
-        return torch.from_numpy(np.stack([i[keep], j[keep]])).long(), torch.from_numpy(off[keep]).double()
+        if self.keep is None or not np.array_equal(keep, self.keep):
+            self.keep = keep
+            self.out = torch.from_numpy(np.stack([i[keep], j[keep]])).long(), torch.from_numpy(off[keep]).double(), {}
+        return self.out
 
 
 def torch_run(w, pair, units, dtype=torch.float64):
@@ -43,16 +48,22 @@ def energy_forces(run, code, atoms, cutoff, max_n, scale=1.0, shift=0.0, min_wid
     """(energy in eV, forces [N, 3] in eV/A). `code(edge_index)` is each edge's row [E] in the run's species-pair table;
     scale and shift are the model's energy normalisation, shift already summed over the atoms. `neighbours` is a
     Neighbours to keep between calls; without one the list is built afresh."""
-    n, (ei, off) = -(-len(atoms) // 32) * 32, (neighbours or Neighbours())(atoms, cutoff)   # whole tiles of rows; a pad atom has no edge
-    edge, send, table, d = L.slots(ei, n, min_width=min_width, own=own)
-    real = edge < ei.shape[1]
-    edge = edge.clamp(max=ei.shape[1] - 1)                  # a pad slot repeats the last edge with a zero cutoff
-    ei, mask = ei[:, edge], real[:, None].double()
-    vec = torch.from_numpy(atoms.positions)[ei[1]] + off[edge] - torch.from_numpy(atoms.positions)[ei[0]]   # slot order, [S, 3]
+    n, (ei, off, memo) = -(-len(atoms) // 32) * 32, (neighbours or Neighbours())(atoms, cutoff)   # whole tiles of rows; a pad atom has no edge
+    layout = (n, min_width, own, atoms.numbers.tobytes())
+    if layout not in memo:
+        edge, send, table, d = L.slots(ei, n, min_width=min_width, own=own)
+        real = edge < ei.shape[1]
+        edge = edge.clamp(max=ei.shape[1] - 1)              # a pad slot repeats the last edge with a zero cutoff
+        slot_ei = ei[:, edge]
+        memo[layout] = slot_ei, off[edge], real[:, None].double(), code(slot_ei), send, table, d
+    ei, off, mask, codes, send, table, d = memo[layout]
+    pos = torch.from_numpy(atoms.positions)
+    vec = pos[ei[1]] + off - pos[ei[0]]                     # slot order, [S, 3]
     r = vec.norm(dim=1)
     v = vec / r[:, None]
-    (rbf, drbf), (cut, dcut) = E.radial(r, cutoff, max_n), E.cosine_cutoff(r, cutoff)
-    en, grbf, gcut, ggeo = run(code(ei), mask * rbf, mask * cut, mask * E.geometry(v), send, table, n, d)
+    trig = E._trig(r, cutoff)
+    (rbf, drbf), (cut, dcut) = E.radial(r, cutoff, max_n, trig), E.cosine_cutoff(r, cutoff, trig)
+    en, grbf, gcut, ggeo = run(codes, mask * rbf, mask * cut, mask * E.geometry(v), send, table, n, d)
     gvec = mask * (((drbf * grbf.double()).sum(1, keepdim=True) + dcut * gcut.double()) * v + E.geometry_grad(v, ggeo.double()) / r[:, None])
     grad = torch.zeros(len(atoms), 3, dtype=torch.float64).index_add_(0, ei[1], gvec).index_add_(0, ei[0], -gvec)
     return scale * float(en.double()[:len(atoms)].sum()) + shift, -(scale * grad).numpy()

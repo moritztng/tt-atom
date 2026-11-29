@@ -248,7 +248,8 @@ def runner(dev, w, pair, units, layer_dtype=None, edge_dtype=None, ttnn=None, tr
         e, tape = M.forward(o, wd[0], o.gather(code_d, wd[1]), edge, geo, send_d, n, eye,
                             ol=ol, edge_l=edge_l, eye_l=eye_l, oe=oe)
         grbf, gcut, ggeo = M.backward(o, wd[0], tape, ones, table_d, n, d, eye, ol=ol, eye_l=eye_l, oe=oe)
-        return e, o._sum([o.cast(g) for g in grbf]), o._sum([o.cast(g) for g in gcut]), ggeo
+        # the three edge gradients come down as one [S, R + 9] tensor, for the reason the inputs go up as one
+        return e, ttnn.concat([o._sum([o.cast(g) for g in grbf]), o._sum([o.cast(g) for g in gcut]), ggeo], dim=-1)
 
     def run(code, rbf, cut, geo, send, table, n, d):
         if (n, d) not in shapes:
@@ -263,8 +264,7 @@ def runner(dev, w, pair, units, layer_dtype=None, edge_dtype=None, ttnn=None, tr
         # the card: every upload is padded to a full tile of columns, so three of them move 3x the data
         edge = torch.cat([rbf, cut, geo], 1).float().contiguous()
         if not trace or ttnn.__name__ != "ttnn":
-            e, grbf, gcut, ggeo = _step(o, ol, oe, eye, eye_l, ones, o.index(code), o.up(edge),
-                                        o.index(send), o.index(table), n, d)
+            e, grad = _step(o, ol, oe, eye, eye_l, ones, o.index(code), o.up(edge), o.index(send), o.index(table), n, d)
         else:
             key = (n, d, int(table.shape[0]))
             hosts = [code.to(torch.int32).contiguous(), edge, send.to(torch.int32).contiguous(), table.to(torch.int32).contiguous()]
@@ -281,6 +281,8 @@ def runner(dev, w, pair, units, layer_dtype=None, edge_dtype=None, ttnn=None, tr
                 for dst, src in zip(traces[key][1], hosts):
                     ttnn.copy_host_to_device_tensor(_host_like(ttnn, dst, src), dst)
             ttnn.execute_trace(dev, traces[key][0], cq_id=0, blocking=True)
-            e, grbf, gcut, ggeo = traces[key][2]
-        return down(e).reshape(-1), down(grbf), down(gcut), down(ggeo)
+            e, grad = traces[key][2]
+        r = rbf.shape[1]
+        grad = down(grad)
+        return down(e).reshape(-1), grad[:, :r], grad[:, r:r + 1], grad[:, r + 1:]
     return run
