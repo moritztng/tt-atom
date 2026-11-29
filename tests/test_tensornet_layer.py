@@ -1,4 +1,6 @@
 """The TensorNet interaction layer of tt_atom.tensornet.layer against matgl in float64: output and reverse pass."""
+import functools
+import types
 from pathlib import Path
 
 import numpy as np
@@ -43,8 +45,11 @@ class FakeTtnn:
     """The ttnn calls TtOps makes, on torch float64: checks the slicing and concat bookkeeping without a card."""
     __name__ = "fake"
     bfloat16, float32, uint32, TILE_LAYOUT, ROW_MAJOR_LAYOUT = torch.float64, torch.float32, None, None, None
-    add, subtract, matmul = torch.add, torch.sub, lambda a, b, **k: a @ b
-    multiply = staticmethod(lambda a, b, dtype=None: a * b)
+    add, matmul = torch.add, lambda a, b, **k: a @ b
+    UnaryOpType = types.SimpleNamespace(ADD_UNARY_SFPU=torch.add, SIGMOID=torch.sigmoid)
+    UnaryWithParam = staticmethod(lambda fn, *args: lambda t: fn(t, *args))
+    subtract = staticmethod(lambda a, b, activations=(): functools.reduce(lambda t, f: f(t), activations, a - b))
+    multiply = staticmethod(lambda a, b, dtype=None, input_tensor_a_activations=(): functools.reduce(lambda t, f: f(t), input_tensor_a_activations, a) * b)
     silu, sigmoid, reciprocal, neg, reshape = torch.nn.functional.silu, torch.sigmoid, torch.reciprocal, torch.neg, torch.reshape
     concat, sum = (lambda xs, dim: torch.cat(xs, dim)), (lambda x, dim, keepdim=False: x.sum(dim, keepdim=keepdim))
     rsqrt = torch.rsqrt

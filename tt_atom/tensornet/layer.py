@@ -25,8 +25,8 @@ class TorchOps:
         return 1.0 / x
 
     @staticmethod
-    def silu_grad(x, y):                           # y = silu(x), kept from the forward pass
-        return torch.sigmoid(x) * (1 + x - y)
+    def silu_t(g, x, y):                           # reverse of y = silu(x), y kept from the forward pass
+        return g * torch.sigmoid(x) * (1 + x - y)
 
     sigmoid = staticmethod(torch.sigmoid)
 
@@ -214,7 +214,7 @@ def mlp(o, h, ws):
 
 def mlp_t(o, g, ws_t, act):
     for k in range(len(ws_t) - 1, -1, -1):
-        g = o.linear(g if k == len(ws_t) - 1 else o.mul(g, o.silu_grad(*act[k])), ws_t[k])
+        g = o.linear(g if k == len(ws_t) - 1 else o.silu_t(g, *act[k]), ws_t[k])
     return g
 
 
@@ -302,5 +302,5 @@ def backward(o, w, t, g_out, send_table, n, d, eye, oe=None):
     g_cut = oe.mul(g_f, t["h"])
     g_h = oe.mul(g_f, t["cut"])
     for wt_t, act in zip(w["edge_t"][::-1], t["act"][::-1]):
-        g_h = oe.linear(oe.mul(g_h, oe.silu_grad(*act)), wt_t)
+        g_h = oe.linear(oe.silu_t(g_h, *act), wt_t)
     return g_x, o.cast(g_h), o.cast(g_cut)

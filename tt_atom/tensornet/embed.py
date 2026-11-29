@@ -109,7 +109,7 @@ def forward(o, w, z, rbf, cut, geo, n):
 def backward(o, w, t, g_out, d):
     """Gradient of X -> gradients of (rbf [S, R], cut [S, 1], geo [S, 8])."""
     g_h = o.cat([o.csum(o.mul(g_out, p)) for p in t["lp"]])
-    g_h = L.mlp_t(o, o.mul(g_h, o.silu_grad(*t["last"])), w["scalar_t"], t["act"])
+    g_h = L.mlp_t(o, o.silu_t(g_h, *t["last"]), w["scalar_t"], t["act"])
     g_x0 = o.mul(o.scale(t["x0"], 2.0), L.norm_t(o, g_h, w["ln"][0], t["ln"]))
     g_parts = [o.add(o.linear(o.mul(g_out, f), wt_t), g_x0) for f, wt_t in zip(t["f"], w["node_t"])]
     rows = o.split(o.pack9_embed(g_parts), 9)                                 # [N, U] per compact component
