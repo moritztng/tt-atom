@@ -3,11 +3,11 @@ per-edge geometry in float64 and closes the reverse pass to the positions in clo
 backend `run` wraps (the float64 reference here, a card through tt_ops)."""
 import numpy as np
 import torch
-from ase.neighborlist import neighbor_list
 
 from . import embed as E
 from . import layer as L
 from . import model as M
+from ..neighbours import neighbour_list
 
 
 class Neighbours:
@@ -16,20 +16,24 @@ class Neighbours:
     was built (or the cell changes); each call returns the pairs inside the cutoff, so the result is the exact list."""
 
     def __init__(self, skin=0.0):
-        self.skin, self.key, self.keep = skin, None, None
+        self.skin, self.key, self.keep, self.out = skin, None, None, None
 
     def __call__(self, atoms, cutoff):
         """(edge_index, shifts, memo). The memo dict lives as long as this exact set of pairs does, so what a caller
-        derives from the pairs alone (the slot layout) is built once per change of the list, not once per step."""
+        derives from the pairs alone (the slot layout) is built once per change of the pairs, not once per step or rebuild."""
         pos, key = atoms.positions, (len(atoms), atoms.cell.array.tobytes(), atoms.pbc.tobytes(), cutoff)
-        if key != self.key or ((pos - self.pos) ** 2).sum(1).max() > (self.skin / 2) ** 2:
-            i, j, s = neighbor_list("ijS", atoms, cutoff + self.skin)
-            self.key, self.pos, self.list, self.keep = key, pos.copy(), (i, j, s @ atoms.cell.array), None
+        built = key != self.key or ((pos - self.pos) ** 2).sum(1).max() > (self.skin / 2) ** 2
+        if built:
+            i, j, s = neighbour_list(atoms, cutoff + self.skin)
+            self.key, self.pos, self.list = key, pos.copy(), (i, j, s @ atoms.cell.array)
         i, j, off = self.list
         keep = ((pos[j] + off - pos[i]) ** 2).sum(1) < cutoff ** 2
-        if self.keep is None or not np.array_equal(keep, self.keep):
-            self.keep = keep
-            self.out = torch.from_numpy(np.stack([i[keep], j[keep]])).long(), torch.from_numpy(off[keep]).double(), {}
+        if built or not np.array_equal(keep, self.keep):
+            self.keep, old = keep, self.out
+            ei, off = torch.from_numpy(np.stack([i[keep], j[keep]])).long(), torch.from_numpy(off[keep]).double()
+            # the list comes sorted, so a rebuild that finds the same pairs returns the same arrays and the memo stands
+            if old is None or old[0].shape != ei.shape or not (torch.equal(old[0], ei) and torch.equal(old[1], off)):
+                self.out = ei, off, {}
         return self.out
 
 

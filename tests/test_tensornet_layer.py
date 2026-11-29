@@ -269,16 +269,18 @@ def test_skin_neighbour_list_is_exact():
     from tt_atom.tensornet.potential import Neighbours
 
     atoms, rng = bulk("Si", "diamond", a=5.43, cubic=True) * (3, 3, 3), np.random.default_rng(0)
-    kept, builds = Neighbours(0.5), set()
+    kept, builds, memos, changes, last = Neighbours(0.5), set(), [], 0, None
     pairs = lambda ei, off, memo: sorted(zip(*ei.tolist(), map(tuple, (off * 1e6).round().tolist())))
-    memos = set()
     for _ in range(24):
         atoms.positions += rng.normal(0, 0.03, atoms.positions.shape)
-        assert pairs(*kept(atoms, 5.0)) == pairs(*Neighbours()(atoms, 5.0))
-        builds.add(id(kept.pos))
-        memos.add(id(kept.out[2]))
+        now = pairs(*kept(atoms, 5.0))
+        assert now == pairs(*Neighbours()(atoms, 5.0))
+        builds.add(kept.pos.tobytes())
+        changes, last = changes + (now != last), now
+        if not any(m is kept.out[2] for m in memos):
+            memos.append(kept.out[2])
     assert 1 < len(builds) < 12
-    assert len(builds) <= len(memos) < 24   # the memo is dropped when the pairs change, kept when they do not
+    assert len(memos) == changes < 24   # a new memo exactly when the pairs change, a rebuild alone keeps it
 
 
 @pytest.mark.skipif(OLD, reason="needs matgl >= 3")
