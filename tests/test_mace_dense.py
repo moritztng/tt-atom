@@ -100,3 +100,19 @@ def test_conv_tp_summed_before_coupling(irreps):
     want = torch.zeros(n, C.shape[2], 8, dtype=torch.float64).index_add_(0, receiver, dense.conv_tp_cm(x1, sh, w, C, ins_of_k))
     got = dense.conv_tp_nodes(x1, sh, w, receiver, n, dense.conv_tp_node_plan(C, ins_of_k))
     assert (got - want).abs().max() < 1e-12 * want.abs().max()
+
+
+@needs_golden
+def test_pad16_keeps_the_contraction(g):  # noqa: F811
+    """The card pads each degree's monomials to a multiple of 16 (tt_blocks._pad16): same result, padded widths."""
+    from tt_atom.mace import tt_blocks
+
+    w = g["w"]
+    el = ref.node_attrs(g["Z"], w["atomic_numbers"].long()).argmax(1)
+    x = torch.randn(len(g["Z"]), 128, 16, generator=torch.Generator().manual_seed(3), dtype=torch.float64)
+    T, parent, last = dense.product_tables(w, 0, 2)[0]
+    sels = dense.monomial_selectors(parent, last, 16)
+    psels, pT = tt_blocks._pad16(sels, T)
+    assert [Sl.shape[1] for _, Sl in psels] == [16, 144, 816] and pT.shape[2] == 976
+    a, b = dense.symmetric_contraction_gemm(x, el, pT, psels), dense.symmetric_contraction_gemm(x, el, T, sels)
+    assert (a - b).abs().max() < 1e-13 * b.abs().max()  # the zeros only move the summation order

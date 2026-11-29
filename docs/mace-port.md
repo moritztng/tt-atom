@@ -45,7 +45,7 @@ on the energy, 7 meV/A mean absolute error on the forces.
 
 | path | energy error | force MAE | force max error |
 |---|---:|---:|---:|
-| float32 (shipped) | 1.17 meV/atom | 1.72 meV/A | 18 meV/A |
+| float32 (shipped) | 0.80 meV/atom | 1.73 meV/A | 18 meV/A |
 | bfloat16 interactions, float32 products | 14 to 15 meV/atom | 20 to 21 meV/A | |
 
 Eager execution and trace replay give identical results. The bfloat16 path is faster (see below)
@@ -59,12 +59,13 @@ replay. Errors are against float64 on the benchmark structure itself.
 
 | atoms | edges | step | of which on the card | energy error | force MAE |
 |---:|---:|---:|---:|---:|---:|
-| 64 | 2944 | 82.5 ms | 73.9 ms | 0.77 meV/atom | 0.50 meV/A |
-| 216 | 9936 | 229.9 ms | 208.2 ms | 0.71 meV/atom | 0.52 meV/A |
-| 512 | 23552 | 453.3 ms | 419.0 ms | 0.50 meV/atom | 0.50 meV/A |
-| 1000 | 46000 | 912.5 ms | 833.8 ms | 0.33 meV/atom | 0.49 meV/A |
+| 64 | 2944 | 80.5 ms | 69.9 ms | 0.34 meV/atom | 0.45 meV/A |
+| 216 | 9936 | 222.8 ms | 196.3 ms | 0.36 meV/atom | 0.50 meV/A |
+| 512 | 23552 | 420.9 ms | 391.3 ms | 0.09 meV/atom | 0.48 meV/A |
+| 1000 | 46000 | 864.3 ms | 781.6 ms | 0.05 meV/atom | 0.46 meV/A |
+| 2016 | 92736 | 1703.4 ms | 1588.9 ms | 0.05 meV/atom | 0.48 meV/A |
 
-About 0.9 ms per atom, more than 90 % of it on the card. This is far slower than MACE on a GPU
+About 0.85 ms per atom, more than 90 % of it on the card. This is far slower than MACE on a GPU
 (a consumer RTX 3090 runs the 64-atom step in 2.1 ms with cuEquivariance, see
 [GPU comparison](#gpu-comparison)), so there is no per-dollar claim for MACE.
 
@@ -99,7 +100,7 @@ single-cell mode is the whole-step CUDA graph, from 512 atoms up it is the packa
 float64 is 7 to 18 times slower than TF32.
 
 So one RTX 3090 saturates near 130,000 atoms/s at the same force accuracy as the TT fp32 path, and
-one TT chip does about 1,100 atoms/s. The gap is roughly 100 times against a consumer card, which
+one TT chip does about 1,200 atoms/s. The gap is roughly 100 times against a consumer card, which
 is why no H200 or B200 run was rented and no per-dollar ratio is quoted.
 
 The protocol is `benchmarks/mace_gpu_bench_fair.py`, which shares its timing loop, clock sampler
