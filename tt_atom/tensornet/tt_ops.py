@@ -63,9 +63,8 @@ class TtOps:
     def scale(self, x, s):
         return self.tt.multiply(x, float(s))
 
-    def silu_grad(self, x):
-        s = self.tt.sigmoid(x)
-        return self.tt.multiply(s, self.tt.add(self.tt.subtract(x, self.tt.multiply(x, s)), 1.0))
+    def silu_grad(self, x, y):
+        return self.tt.multiply(self.tt.sigmoid(x), self.tt.add(self.tt.subtract(x, y), 1.0))
 
     def linear(self, x, w, b=None):
         if isinstance(w, list):

@@ -98,18 +98,18 @@ def forward(o, w, z, rbf, cut, geo, n):
     x0 = o.add(o.add(parts[0], parts[1]), parts[2])
 
     h, ln = L.norm(o, o.csum(o.mul(x0, x0)), *w["ln"])
-    h, pre = L.mlp(o, h, w["scalar"])
-    h = o.silu(h)
+    pre, act = L.mlp(o, h, w["scalar"])
+    h = o.silu(pre)
     f = o.split(h, 3)                                                         # [1, 1, N, U] per part
     lp = [o.linear(p, wt) for p, wt in zip(parts, w["node"])]
     out = o.add(o.add(o.mul(lp[0], f[0]), o.mul(lp[1], f[1])), o.mul(lp[2], f[2]))
-    return out, dict(rbf=rbf, zw=zw, z=z, cut=cut, geo=geo, x0=x0, ln=ln, pre=pre, f=f, lp=lp)
+    return out, dict(rbf=rbf, zw=zw, z=z, cut=cut, geo=geo, x0=x0, ln=ln, act=act, last=(pre, h), f=f, lp=lp)
 
 
 def backward(o, w, t, g_out, d):
     """Gradient of X -> gradients of (rbf [S, R], cut [S, 1], geo [S, 8])."""
     g_h = o.cat([o.csum(o.mul(g_out, p)) for p in t["lp"]])
-    g_h = L.mlp_t(o, o.mul(g_h, o.silu_grad(t["pre"][-1])), w["scalar_t"], t["pre"])
+    g_h = L.mlp_t(o, o.mul(g_h, o.silu_grad(*t["last"])), w["scalar_t"], t["act"])
     g_x0 = o.mul(o.scale(t["x0"], 2.0), L.norm_t(o, g_h, w["ln"][0], t["ln"]))
     g_parts = [o.add(o.linear(o.mul(g_out, f), wt_t), g_x0) for f, wt_t in zip(t["f"], w["node_t"])]
     blocks = o.split(o.slot_spread(o.pack9_embed(g_parts), d), 9)             # [S, U] per compact component

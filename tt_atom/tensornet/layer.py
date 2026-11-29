@@ -25,9 +25,8 @@ class TorchOps:
         return 1.0 / x
 
     @staticmethod
-    def silu_grad(x):
-        s = torch.sigmoid(x)
-        return s * (1 + x * (1 - s))
+    def silu_grad(x, y):                           # y = silu(x), kept from the forward pass
+        return torch.sigmoid(x) * (1 + x - y)
 
     sigmoid = staticmethod(torch.sigmoid)
 
@@ -207,16 +206,19 @@ def norm_t(o, g_y, g, tape):
 
 
 def mlp(o, h, ws):
-    """Linears with SiLU between them, none after the last. Returns (out, pre-activations)."""
-    pre = []
+    """Linears with SiLU between them, none after the last. Returns (out, [(input, output) of each SiLU])."""
+    act = []
     for k, (wt, b) in enumerate(ws):
-        pre.append(o.linear(h if k == 0 else o.silu(pre[-1]), wt, b))
-    return pre[-1], pre
+        h = o.linear(h, wt, b)
+        if k < len(ws) - 1:
+            act.append((h, o.silu(h)))
+            h = act[-1][1]
+    return h, act
 
 
-def mlp_t(o, g, ws_t, pre):
+def mlp_t(o, g, ws_t, act):
     for k in range(len(ws_t) - 1, -1, -1):
-        g = o.linear(g if k == len(ws_t) - 1 else o.mul(g, o.silu_grad(pre[k])), ws_t[k])
+        g = o.linear(g if k == len(ws_t) - 1 else o.mul(g, o.silu_grad(*act[k])), ws_t[k])
     return g
 
 
@@ -258,10 +260,11 @@ def forward(o, w, x, rbf, cut, send, n, eye, one, oe=None):
     Optional `oe` runs the [S, 9 U] edge gather/product in a narrower dtype while `o` keeps the residual stream."""
     oe = oe or o
     t = {}
-    h, t["pre"] = oe.cast(rbf), []
+    h, t["act"] = oe.cast(rbf), []
     for wt, b in w["edge"]:
-        t["pre"].append(oe.linear(h, wt, b))
-        h = oe.silu(t["pre"][-1])
+        p = oe.linear(h, wt, b)
+        h = oe.silu(p)
+        t["act"].append((p, h))
     t["h"], t["cut"] = h, oe.cast(cut)
     f = oe.expand(oe.mul(h, t["cut"]))                                # [S, 9 U]
 
@@ -302,6 +305,6 @@ def backward(o, w, t, g_out, send_table, n, d, eye, oe=None):
 
     g_cut = oe.mul(g_f, t["h"])
     g_h = oe.mul(g_f, t["cut"])
-    for (wt_t, pre) in zip(w["edge_t"][::-1], t["pre"][::-1]):
-        g_h = oe.linear(oe.mul(g_h, oe.silu_grad(pre)), wt_t)
+    for wt_t, act in zip(w["edge_t"][::-1], t["act"][::-1]):
+        g_h = oe.linear(oe.mul(g_h, oe.silu_grad(*act)), wt_t)
     return g_x, o.cast(g_h), o.cast(g_cut)
