@@ -94,7 +94,7 @@ def forward(o, w, z, rbf, cut, geo, n):
     lin = [o.linear(rbf, wt, b) for wt, b in w["proj"]]
     zw = [o.mul(o.mul(l, cut), z) for l in lin]                               # [S, U] per part
     edge = o.cat([zw[0], *(o.mul(zw[1], geo[k]) for k in range(3)), *(o.mul(zw[2], geo[k]) for k in range(3, 8))])
-    parts = o.unpack9_embed(o.slot_sum(edge, n))
+    parts = o.unpack9_embed(o.split(o.slot_sum(edge, n), 9))
     x0 = o.add(o.add(parts[0], parts[1]), parts[2])
 
     h, ln = L.norm(o, o.csum(o.mul(x0, x0)), *w["ln"])
@@ -112,7 +112,7 @@ def backward(o, w, t, g_out, d):
     g_h = L.mlp_t(o, o.silu_t(g_h, *t["last"]), w["scalar_t"], t["act"])
     g_x0 = o.mul(o.scale(t["x0"], 2.0), L.norm_t(o, g_h, w["ln"][0], t["ln"]))
     g_parts = [o.add(o.linear(o.mul(g_out, f), wt_t), g_x0) for f, wt_t in zip(t["f"], w["node_t"])]
-    rows = o.split(o.pack9_embed(g_parts), 9)                                 # [N, U] per compact component
+    rows = o.pack9_embed(g_parts)                                 # [N, U] per compact component
     slot = lambda x, k: o.mul_slots(x, rows[k], d)                            # each of a node's D slots reads its row
 
     g_geo = [o.usum(slot(t["zw"][1 if k < 3 else 2], k + 1)) for k in range(8)]

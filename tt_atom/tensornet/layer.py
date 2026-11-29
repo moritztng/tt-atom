@@ -15,6 +15,8 @@ from ..scatter import build_gather
 # identity (squared norm 3), then e01 - e10, e02 - e20, e12 - e21, e00 - e11, Q2 (e00 + e11 - 2 e22), e01 + e10,
 # e02 + e20, e12 + e21 (squared norm 2 each). 1 + 3 + 5 = scalar, skew, traceless. With one norm per part,
 # projecting onto the basis is pack9_msg followed by a division that `weights` puts into the part's linear.
+# Between pack, linear9 and unpack the compact form travels as its 9 columns [N, U]; it is concatenated only where
+# one [N, 9 U] tensor is read (the slot gather and the slot products).
 Q2 = 3 ** -0.5
 
 
@@ -83,13 +85,12 @@ class TorchOps:
         return list(r.reshape(n, k, 3, 3, -1).permute(1, 2, 3, 0, 4))
 
     @staticmethod
-    def linear9(r, ws):                            # [N, 9 U] compact 1+3+5, one weight per part
-        c = r.chunk(9, -1)
-        return torch.cat([c[0] @ ws[0], *(x @ ws[1] for x in c[1:4]), *(x @ ws[2] for x in c[4:])], -1)
+    def linear9(c, ws):                            # 9 columns [N, U], compact 1+3+5, one weight per part
+        return [c[0] @ ws[0], *(x @ ws[1] for x in c[1:4]), *(x @ ws[2] for x in c[4:])]
 
     @staticmethod
-    def unpack9_msg(r):                            # [N, 9 U] coefficients in MSG_BASIS -> [3, 3, N, U]
-        i0, a01, a02, a12, q1, q2, s01, s02, s12 = r.chunk(9, -1)
+    def unpack9_msg(c):                            # 9 columns [N, U], coefficients in the basis above -> [3, 3, N, U]
+        i0, a01, a02, a12, q1, q2, s01, s02, s12 = c
         t = q2 * Q2
         row0 = torch.stack([i0 + t + q1, a01 + s01, a02 + s02], 0)
         row1 = torch.stack([s01 - a01, i0 + t - q1, a12 + s12], 0)
@@ -97,17 +98,17 @@ class TorchOps:
         return torch.stack([row0, row1, row2], 0)
 
     @staticmethod
-    def pack9_msg(g):                              # [3, 3, N, U] -> [N, 9 U] (adjoint of unpack9_msg)
-        return torch.cat([
+    def pack9_msg(g):                              # [3, 3, N, U] -> 9 columns [N, U] (adjoint of unpack9_msg)
+        return [
             g[0, 0] + g[1, 1] + g[2, 2],
             g[0, 1] - g[1, 0], g[0, 2] - g[2, 0], g[1, 2] - g[2, 1],
             g[0, 0] - g[1, 1], (g[0, 0] + g[1, 1] - 2 * g[2, 2]) * Q2,
             g[0, 1] + g[1, 0], g[0, 2] + g[2, 0], g[1, 2] + g[2, 1],
-        ], -1)
+        ]
 
     @staticmethod
-    def unpack9_embed(r):                          # [N, 9 U] -> three [3, 3, N, U] (I, A, S)
-        i0, a01, a02, a12, s00, s11, s01, s02, s12 = r.chunk(9, -1)
+    def unpack9_embed(c):                          # 9 columns [N, U] -> three [3, 3, N, U] (I, A, S)
+        i0, a01, a02, a12, s00, s11, s01, s02, s12 = c
         z = torch.zeros_like(i0)
         I = torch.stack([torch.stack([i0, z, z], 0), torch.stack([z, i0, z], 0), torch.stack([z, z, i0], 0)], 0)
         A = torch.stack([torch.stack([z, a01, a02], 0), torch.stack([-a01, z, a12], 0), torch.stack([-a02, -a12, z], 0)], 0)
@@ -115,14 +116,14 @@ class TorchOps:
         return [I, A, S]
 
     @staticmethod
-    def pack9_embed(parts):                        # three [3, 3, N, U] -> [N, 9 U] (adjoint of unpack9_embed)
+    def pack9_embed(parts):                        # three [3, 3, N, U] -> 9 columns [N, U] (adjoint of unpack9_embed)
         gi, ga, gs = parts
-        return torch.cat([
+        return [
             gi[0, 0] + gi[1, 1] + gi[2, 2],
             ga[0, 1] - ga[1, 0], ga[0, 2] - ga[2, 0], ga[1, 2] - ga[2, 1],
             gs[0, 0] - gs[2, 2], gs[1, 1] - gs[2, 2],
             gs[0, 1] + gs[1, 0], gs[0, 2] + gs[2, 0], gs[1, 2] + gs[2, 1],
-        ], -1)
+        ]
 
     @staticmethod
     def gather(idx, r):
@@ -240,12 +241,12 @@ def decompose_t(o, gi, ga, gs, eye):
 
 
 def node_linear(o, x, ws):
-    """The three part linears of a node tensor on its 9 independent components -> compact [N, 9 U]."""
+    """The three part linears of a node tensor on its 9 independent components -> 9 compact columns."""
     return o.linear9(o.pack9_msg(x), ws)
 
 
 def node_linear_t(o, g, ws_t):
-    """Reverse of node_linear: gradient of the compact rows -> gradient of the node tensor."""
+    """Reverse of node_linear: gradient of the compact columns -> gradient of the node tensor."""
     return o.unpack9_msg(o.linear9(g, ws_t))
 
 
@@ -266,8 +267,8 @@ def forward(o, w, x, rbf, cut, send, n, eye, one, oe=None):
     xn = o.mul(x, t["rn"])
     r = node_linear(o, xn, w["node"][:3])
     y = o.unpack9_msg(r)
-    g = oe.gather(send, oe.cast(r))                                   # [S, 9 U]
-    msg = o.unpack9_msg(o.slot_sum(oe.mul_wide(g, f), n))
+    g = oe.gather(send, oe.cast(o.cat(r)))                               # [S, 9 U]
+    msg = o.unpack9_msg(o.split(o.slot_sum(oe.mul_wide(g, f), n), 9))
     c = o.add(o.mat(msg, y), o.mat(y, msg))
     rc = o.recip(o.add(o.csum(o.mul(c, c)), one))
     cn = o.mul(c, rc)
@@ -291,10 +292,10 @@ def backward(o, w, t, g_out, send_table, n, d, eye, oe=None):
     g_msg = o.add(o.mat(g_c, o.t(y)), o.mat(o.t(y), g_c))
     g_y = o.add(o.mat(o.t(msg), g_c), o.mat(g_c, o.t(msg)))
 
-    g_m = oe.cast(o.pack9_msg(g_msg))                                    # [N, 9 U], every slot of a node reads its row
+    g_m = oe.cast(o.cat(o.pack9_msg(g_msg)))                            # [N, 9 U], every slot of a node reads its row
     g_f = oe.fold9(oe.mul_slots(t["g"], g_m, d))
-    g_r = o.add(o.cast(oe.scatter(oe.mul_slots(t["f"], g_m, d), send_table, n)), o.pack9_msg(g_y))
-    g_xn = node_linear_t(o, g_r, w["node_t"][:3])
+    g_r = o.split(o.cast(oe.scatter(oe.mul_slots(t["f"], g_m, d), send_table, n)), 9)
+    g_xn = node_linear_t(o, [o.add(a, b) for a, b in zip(g_r, o.pack9_msg(g_y))], w["node_t"][:3])
     g_x = _unnorm(o, o.add(g_xn, g_out), t["x"], t["xn"], t["rn"])
 
     g_cut = oe.mul(g_f, t["h"])

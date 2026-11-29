@@ -123,19 +123,18 @@ class TtOps:
             out = self.tt.add(out, x)
         return out
 
-    def linear9(self, r, ws):
-        """One matmul per part: the part's component blocks stacked as rows."""
-        tt, n, u, c = self.tt, self.n, self.u, self._cols(r, 9, self.u)
+    def linear9(self, c, ws):
+        """One matmul per part: the part's component columns stacked as rows."""
+        tt, n, u = self.tt, self.n, self.u
         out = [self.linear(c[0], ws[0])]
         for lo, k, w in ((1, 3, ws[1]), (4, 5, ws[2])):
             y = self.linear(tt.concat(c[lo:lo + k], dim=0), w)
             out += [tt.slice(y, [i * n, 0], [(i + 1) * n, u]) for i in range(k)]
-        return tt.concat(out, dim=1)
+        return out
 
-    def unpack9_msg(self, r):
+    def unpack9_msg(self, c):
         tt, n, u = self.tt, self.n, self.u
-        c = [tt.reshape(t, (1, 1, n, u)) for t in self._cols(r, 9, u)]
-        i0, a01, a02, a12, q1, q2, s01, s02, s12 = c
+        i0, a01, a02, a12, q1, q2, s01, s02, s12 = [tt.reshape(t, (1, 1, n, u)) for t in c]
         t = tt.multiply(q2, Q2)
         b = tt.add(i0, t)
         return self.stack([
@@ -151,16 +150,16 @@ class TtOps:
         g10, g11, g12 = c(1, 0), c(1, 1), c(1, 2)
         g20, g21, g22 = c(2, 0), c(2, 1), c(2, 2)
         s = tt.add(g00, g11)
-        return tt.concat([
+        return [
             tt.add(s, g22),
             tt.subtract(g01, g10), tt.subtract(g02, g20), tt.subtract(g12, g21),
             tt.subtract(g00, g11), tt.multiply(tt.subtract(s, tt.add(g22, g22)), Q2),
             tt.add(g01, g10), tt.add(g02, g20), tt.add(g12, g21),
-        ], dim=1)
+        ]
 
-    def unpack9_embed(self, r):
+    def unpack9_embed(self, c):
         tt, n, u, z = self.tt, self.n, self.u, self._zero
-        i0, a01, a02, a12, s00, s11, s01, s02, s12 = [tt.reshape(t, (1, 1, n, u)) for t in self._cols(r, 9, u)]
+        i0, a01, a02, a12, s00, s11, s01, s02, s12 = [tt.reshape(t, (1, 1, n, u)) for t in c]
         return [
             self.stack([i0, z, z, z, i0, z, z, z, i0]),
             self.stack([z, a01, a02, tt.neg(a01), z, a12, tt.neg(a02), tt.neg(a12), z]),
@@ -171,12 +170,12 @@ class TtOps:
         tt, n, u = self.tt, self.n, self.u
         gi, ga, gs = parts
         c = lambda p, r, k: tt.reshape(self.comp(p, r, k), (n, u))
-        return tt.concat([
+        return [
             tt.add(tt.add(c(gi, 0, 0), c(gi, 1, 1)), c(gi, 2, 2)),
             tt.subtract(c(ga, 0, 1), c(ga, 1, 0)), tt.subtract(c(ga, 0, 2), c(ga, 2, 0)), tt.subtract(c(ga, 1, 2), c(ga, 2, 1)),
             tt.subtract(c(gs, 0, 0), c(gs, 2, 2)), tt.subtract(c(gs, 1, 1), c(gs, 2, 2)),
             tt.add(c(gs, 0, 1), c(gs, 1, 0)), tt.add(c(gs, 0, 2), c(gs, 2, 0)), tt.add(c(gs, 1, 2), c(gs, 2, 1)),
-        ], dim=1)
+        ]
 
     def expand(self, f):
         f0, f1, f2 = self._cols(f, 3, self.u)
