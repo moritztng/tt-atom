@@ -63,8 +63,10 @@ class TtOps:
     def scale(self, x, s):
         return self.tt.multiply(x, float(s))
 
-    def silu_grad(self, x, y):
-        return self.tt.multiply(self.tt.sigmoid(x), self.tt.add(self.tt.subtract(x, y), 1.0))
+    def silu_t(self, g, x, y):                     # g sigmoid(x) (1 + x - y) in three passes: the +1 and the sigmoid ride in binary ops
+        tt, op = self.tt, self.tt.UnaryOpType
+        d = tt.subtract(x, y, activations=[tt.UnaryWithParam(op.ADD_UNARY_SFPU, 1.0)])
+        return tt.multiply(x, tt.multiply(g, d), input_tensor_a_activations=[tt.UnaryWithParam(op.SIGMOID)])
 
     def linear(self, x, w, b=None):
         if isinstance(w, list):

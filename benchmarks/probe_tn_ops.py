@@ -18,7 +18,7 @@ def main():
     x, y, e27, e9, e3, w, rw = r(3, 3, n, u), r(3, 3, n, u), r(n * d, 27 * u), r(n * d, 9 * u), r(n * d, 3 * u), r(u, u), r(n, 27 * u)
     idx = torch.randint(0, n, (n * d,), generator=g)
     cases = {  # name -> (args; a tensor goes up, anything else is passed to both as is)
-        "add": (x, y), "sub": (x, y), "mul": (x, y), "silu": (x,), "silu_grad": (x,), "sigmoid": (x,), "t": (x,), "csum": (x,),
+        "add": (x, y), "sub": (x, y), "mul": (x, y), "silu": (x,), "silu_t": (y, x, x), "sigmoid": (x,), "t": (x,), "csum": (x,),
         "mat": (x, y), "usum": (x,), "rows": ([x, y, x],), "unrows": (rw, 3), "expand": (e3,), "fold9": (e27,), "tile3": (e9,),
         "fold3": (e27,), "slot_sum": (e9, n), "cat": ([e3, e9],), "split": (e9, 3), "gather": (idx, rw),
         "linear": (x, w), "scale": (x, 0.37)}
