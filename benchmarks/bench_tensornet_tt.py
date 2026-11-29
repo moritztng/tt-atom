@@ -85,7 +85,7 @@ def main():
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--layer-dtype", default=None)
-    ap.add_argument("--edge-dtype", default=None)
+    ap.add_argument("--edge-dtype", default="bfloat16", help="of the edge traffic; float32 for the unmixed layer")
     ap.add_argument("--platform", default="")
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--eager", action="store_true", help="disable trace capture/replay")
@@ -101,7 +101,7 @@ def main():
         from bench_orb_perf_dollar_tt import AiclkSampler as sampler
         from tt_atom.tensornet_calculator import TensorNetCalculator
         calc = TensorNetCalculator(bundle, layer_dtype=getattr(ttnn, args.layer_dtype) if args.layer_dtype else None,
-                                   edge_dtype=getattr(ttnn, args.edge_dtype) if args.edge_dtype else None,
+                                   edge_dtype=args.edge_dtype,
                                    trace=not (args.eager or args.profile))
         inner = calc.run
         if args.profile:

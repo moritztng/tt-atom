@@ -18,6 +18,7 @@ _EXPORTS = {
     "TTAtomCalculator": "calculator",
     "OrbCalculator": "orb_calculator",
     "MaceCalculator": "mace_calculator",
+    "TensorNetCalculator": "tensornet_calculator",
     "WeightBundle": "weights",
     "Backbone": "model",
     "HostGeometry": "geometry",
