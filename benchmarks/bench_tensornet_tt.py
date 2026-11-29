@@ -49,6 +49,20 @@ def profile(dev):
     for name, fn in list(vars(TtOps).items()):
         if callable(fn) and not name.startswith("_") and not isinstance(fn, (staticmethod, classmethod, property)):
             setattr(TtOps, name, wrap(name, fn))
+
+    # the bare ttnn ops the blocks call through the backend's attributes, split by operand size: edge [S, .] or node
+    init = TtOps.__init__
+
+    def sized(name, fn, edge_rows):
+        timed = {k: wrap(f"{name}.{k}", fn) for k in ("edge", "node")}
+        return lambda x, *a, **k: timed["edge" if x.shape[-2] >= edge_rows else "node"](x, *a, **k)
+
+    def __init__(self, dev, n, d, *a, **k):
+        init(self, dev, n, d, *a, **k)
+        for name in ("add", "sub", "mul", "silu", "recip", "rsqrt", "sigmoid"):
+            setattr(self, name, sized(name, getattr(self, name), n * d))
+
+    TtOps.__init__ = __init__
     return acc
 
 
