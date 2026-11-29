@@ -136,10 +136,6 @@ class TorchOps:
         return x.reshape(-1, n, x.shape[-1]).sum(0)
 
     @staticmethod
-    def slot_spread(x, d):                         # [N, W] -> [D N, W]
-        return x.repeat(d, 1)
-
-    @staticmethod
     def mul_slots(x, m, d):                        # [D N, W] times [N, W], the same node row in each of its D slots
         return x * m.repeat(d, 1)
 
