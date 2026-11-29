@@ -37,6 +37,9 @@ byte-identical to 0.3.0.
 - UMA on the stock `ttnn` wheel opened the card and then died with `AttributeError: ... has no
   attribute 'fused_rotate'`. `TTAtomCalculator` now stops before the device opens and says UMA needs
   the source tt-metal build from the README, while Orb-v3, MACE and TensorNet run on the stock wheel.
+- `OrbCalculator` given a test golden (`tests/gen_golden_orb.py`) instead of a weight export raised
+  `KeyError: 'cutoff'`. It now says what the file is and names `OrbCalculator.from_checkpoint` and
+  `tools/export_orb_weights.py`, before a device opens.
 - The release gate's perf leg no longer decides by luck. It took one measurement per model against
   a fixed 15% threshold, and on a p150a the throughput spread between runs reaches that threshold
   on its own: in the gate run that closed this entry, `uma-s-1-omol-batch` drew 88.9, 104.4 and
