@@ -4,9 +4,9 @@ from __future__ import annotations
 import numpy as np
 import torch
 from ase.calculators.calculator import all_changes
-from ase.neighborlist import neighbor_list
 
 from .ase_base import DeviceCalculator
+from .neighbours import neighbour_list
 
 
 def load_weights(path):
@@ -43,7 +43,7 @@ class MaceCalculator(DeviceCalculator):
     def calculate(self, atoms=None, properties=("energy", "forces"), system_changes=all_changes):
         super().calculate(atoms, properties, system_changes)
         atoms = self.atoms
-        i, j, S = neighbor_list("ijS", atoms, self.r_max)
+        i, j, S = neighbour_list(atoms, self.r_max)
         energy, forces = self.model.energy_forces(
             torch.from_numpy(atoms.get_atomic_numbers()).long(), torch.from_numpy(atoms.get_positions()).double(),
             torch.from_numpy(np.stack([i, j])).long(), torch.from_numpy(S @ atoms.cell.array).double())

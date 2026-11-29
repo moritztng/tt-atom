@@ -2,7 +2,7 @@
 
 ![Caffeine molecular dynamics, uma-s-1 on a Tenstorrent Blackhole card](assets/caffeine_md.gif)
 
-Run ML interatomic potentials on [Tenstorrent](https://tenstorrent.com): Meta's [UMA](https://huggingface.co/facebook/UMA) and Orbital Materials' [Orb-v3 / OrbMol](https://github.com/orbital-materials/orb-models), both behind the same [ASE](https://wiki.fysik.dtu.dk/ase/) calculator interface (bring your own checkpoint). Energy, forces and stress for molecules and periodic materials.
+Run ML interatomic potentials on [Tenstorrent](https://tenstorrent.com): Meta's [UMA](https://huggingface.co/facebook/UMA), Orbital Materials' [Orb-v3 / OrbMol](https://github.com/orbital-materials/orb-models), [MACE-MP](https://github.com/ACEsuit/mace-foundations) and [TensorNet-MatPES](https://github.com/materialsvirtuallab/matgl), all behind the same [ASE](https://wiki.fysik.dtu.dk/ase/) calculator interface (bring your own checkpoint). Energy, forces and stress for molecules and periodic materials.
 
 ## Install
 
@@ -105,6 +105,9 @@ steps; see [`custom_kernels/README.md`](custom_kernels/README.md) for measured p
 - MACE-MP-0b3 medium (MIT weights) runs too, energy and forces through `MaceCalculator`. It matches the
   float64 reference to 0.5 meV/A on forces but is much slower than MACE on a GPU today, so use it for
   accuracy work, not throughput. See [docs/mace-port.md](docs/mace-port.md).
+- TensorNet-MatPES-PBE-v2025.1 (BSD-3 weights) runs through `TensorNetCalculator`, energy and forces on
+  stock `ttnn`: about 2 meV/A force error against float64 and 11.8k atoms/s at 4096 atoms under MD on one
+  chip. No GPU comparison yet. See [docs/tensornet-port.md](docs/tensornet-port.md).
 - Tasks: UMA: `omol`, `omat`, `oc20`, `odac`, `omc`. Orb-v3/OrbMol: `omat`, `omol`.
 - Systems: isolated molecules and periodic cells, both model families. Charge and spin: `Calculator(
   atoms, charge=-1, spin=2)` (all UMA tasks); `Calculator(atoms, "orb-v3-conservative-omol",
