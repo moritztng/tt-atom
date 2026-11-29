@@ -40,12 +40,22 @@ class OrbCalculator(DeviceCalculator):
         cost is ~23% mean extra message-passing work, bounded by the ladder's ~1.55 ratio.
 
         ``fast`` is accepted and ignored: Orb has one precision path (bf16)."""
-        super().__init__(device=device, device_id=device_id, fast=fast, **kwargs)
-        self.bucketing = bucketing
         if isinstance(weights, (str, pathlib.Path)):
             from .orb_weights import OrbWeights
 
             weights = OrbWeights.load(weights)
+        # Checked before the device opens. The test goldens (tests/gen_golden_orb.py) share the
+        # container and the weight names but carry no cutoff or neighbour cap.
+        missing = sorted({"cutoff", "max_num_neighbors"} - weights.config.keys())
+        if missing:
+            raise ValueError(
+                f"this Orb bundle has no {' or '.join(missing)} in its config, so it is not a "
+                "weight export. A golden from tests/gen_golden_orb.py holds one system's "
+                "reference activations and is read by the tests and examples/orb_md.py only. "
+                "Use OrbCalculator.from_checkpoint(...) or a bundle written by "
+                "tools/export_orb_weights.py.")
+        super().__init__(device=device, device_id=device_id, fast=fast, **kwargs)
+        self.bucketing = bucketing
         self.cfg = weights.config
         w = weights.weights
         self._w = w
