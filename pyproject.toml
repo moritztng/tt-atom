@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tt-atom"
 version = "0.3.0"
-description = "High-performance Tenstorrent inference for UMA (eSEN / eSCN-MD) and Orb-v3 / OrbMol ML interatomic potentials"
+description = "Tenstorrent inference for ML interatomic potentials: UMA (eSEN / eSCN-MD), Orb-v3 / OrbMol, MACE-MP and TensorNet-MatPES"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [{ name = "Moritz Thüning" }]
-keywords = ["tenstorrent", "ttnn", "machine-learning-potential", "eSEN", "eSCN", "UMA", "Orb", "OrbMol", "equivariant", "MLIP"]
+keywords = ["tenstorrent", "ttnn", "machine-learning-potential", "eSEN", "eSCN", "UMA", "Orb", "OrbMol", "MACE", "TensorNet", "MatPES", "equivariant", "MLIP"]
 
 # Core runtime deps. ttnn is NOT a pip dependency: Orb can use the stock wheel, while UMA needs
 # source tt-metal with ttnn.experimental.fused_rotate (see README "Install"). numpy is pinned <2
