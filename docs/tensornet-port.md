@@ -1,7 +1,7 @@
 # TensorNet
 
 TT-Atom runs the TensorNet-MatPES potential, energy and forces, on one Blackhole chip. It matches
-matgl in float64 to about 1 meV/atom and 2 meV/A, and runs 4096 atoms at about 11.9k atoms/s
+matgl in float64 to about 1 meV/atom and 2 meV/A, and runs 4096 atoms at about 11.8k atoms/s
 under molecular dynamics. There is no GPU comparison for this model yet, so there is no
 per-dollar claim.
 
@@ -68,10 +68,10 @@ velocities drawn at 600 K (the run settles near 300 K), 100 warm-up steps and th
 |---:|---:|---:|---:|---:|
 | 216 | 30.0 ms | 25.4 ms | 11 | 7.2k |
 | 1000 | 91.0 ms | 75.7 ms | 13 | 11.0k |
-| 4096 | 343.7 ms | 287 to 299 ms | 14 | 11.9k |
+| 4096 | 347.6 ms | 287 to 299 ms | 14 | 11.8k |
 
-The 4096 row is the mean of three runs (339.5, 340.0 and 351.5 ms); the host was shared with
-other jobs (load average 16 to 22 on 64 cores), which moves a run by about 10 ms. A crystal near
+The 4096 row is the mean of five runs (336.4, 341.4, 348.3, 356.0 and 355.8 ms); the host was shared with
+other jobs (load average up to 20 on 64 cores), which moves a run by about 10 ms. A crystal near
 300 K rebuilds its list every 20 steps or so. A liquid rebuilds more often and each rebuild costs
 60 to 80 ms at 4096 atoms, so expect a lower rate there.
 

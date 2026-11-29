@@ -106,7 +106,7 @@ steps; see [`custom_kernels/README.md`](custom_kernels/README.md) for measured p
   float64 reference to 0.5 meV/A on forces but is much slower than MACE on a GPU today, so use it for
   accuracy work, not throughput. See [docs/mace-port.md](docs/mace-port.md).
 - TensorNet-MatPES-PBE-v2025.1 (BSD-3 weights) runs through `TensorNetCalculator`, energy and forces on
-  stock `ttnn`: about 2 meV/A force error against float64 and 11.9k atoms/s at 4096 atoms under MD on one
+  stock `ttnn`: about 2 meV/A force error against float64 and 11.8k atoms/s at 4096 atoms under MD on one
   chip. No GPU comparison yet. See [docs/tensornet-port.md](docs/tensornet-port.md).
 - Tasks: UMA: `omol`, `omat`, `oc20`, `odac`, `omc`. Orb-v3/OrbMol: `omat`, `omol`.
 - Systems: isolated molecules and periodic cells, both model families. Charge and spin: `Calculator(
