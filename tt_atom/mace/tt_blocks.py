@@ -41,6 +41,22 @@ def silu_grad(pre, act_scale):
     return ttnn.multiply(ttnn.multiply(s, ttnn.add(ttnn.multiply(pre, ttnn.add(ttnn.neg(s), 1.0)), 1.0)), act_scale)
 
 
+def _pad16(sels, T):
+    """Widen every degree's monomial block to a multiple of 16 with zero columns (and zero rows in the next
+    degree's parent selector and in the table ``T`` [E, c, F, D]). A float32 ``ttnn.concat`` over the last axis
+    cuts its values to a 10-bit mantissa unless every part is a multiple of 16 wide
+    (benchmarks/probe_concat.py), and MP-0b3's degrees are 16, 136 and 816 wide."""
+    pad = torch.nn.functional.pad
+    out, rows, lo, above = [], [], 0, 0
+    for Sp, Sl in sels:
+        f = Sl.shape[1]
+        extra = -f % 16
+        out.append((None if Sp is None else pad(Sp, (0, extra, 0, above)), pad(Sl, (0, extra))))
+        rows.append(pad(T[:, :, lo:lo + f], (0, 0, 0, extra)))
+        lo, above = lo + f, extra
+    return out, torch.cat(rows, dim=2)
+
+
 def symmetric_contraction_setup(dev, tables, dtype):
     """``tables`` = dense.product_tables(..., elements=present) for one layer: [(T, parent, last)] per output
     irrep, T [n_present, c, F, 2L+1]. Atoms are sorted by species (graph_setup), so each species is one
@@ -49,8 +65,8 @@ def symmetric_contraction_setup(dev, tables, dtype):
     """
     _, parent, last = tables[0]
     ell = int(last.max()) + 1
-    sels = dense.monomial_selectors(parent, last, ell)
     T = torch.cat([t for t, _, _ in tables], dim=-1)  # [E, c, F, sum(2L+1)]
+    sels, T = _pad16(dense.monomial_selectors(parent, last, ell), T)
     import ttnn
     sel = lambda S: D.to_dev(S.contiguous(), dev, ttnn.bfloat16)  # noqa: E731  (0/1: exact, see mm)
     return {
