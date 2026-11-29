@@ -60,7 +60,7 @@ class TtOps:
 
     def silu_grad(self, x):
         s = self.tt.sigmoid(x)
-        return self.tt.multiply(s, self.tt.add(self.tt.multiply(x, self.tt.add(self.tt.neg(s), 1.0)), 1.0))
+        return self.tt.multiply(s, self.tt.add(self.tt.subtract(x, self.tt.multiply(x, s)), 1.0))
 
     def linear(self, x, w, b=None):
         if isinstance(w, list):
