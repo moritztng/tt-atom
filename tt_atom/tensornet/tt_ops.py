@@ -42,6 +42,11 @@ class TtOps:
         step = 32 if k % 32 == 0 else k
         return [SC.const(t[..., i:i + step, :].float(), self.dev, self.dtype) for i in range(0, k, step)]
 
+    def full(self, row, s):
+        """A [1, W] constant written out as [s, W], once per graph shape. A float32 multiply or add with a [1, W] operand
+        runs 3x slower on the card than with a full or a [s, 1] one (benchmarks/probe_eltwise.py); 1 * w is exact."""
+        return self.tt.multiply(self.up(torch.ones(s, 1)), row)
+
     def cast(self, x):
         return x if x.dtype == self.dtype else self.tt.typecast(x, self.dtype)
 
@@ -249,14 +254,14 @@ def runner(dev, w, pair, units, layer_dtype=None, edge_dtype=None, ttnn=None, tr
     shapes, wd, traces = {}, [], {}
     down = lambda t: ttnn.to_torch(t).double()
 
-    def _step(o, ol, oe, eye, eye_l, ones, code_d, edge_d, send_d, table_d, n, d):
+    def _step(o, ol, oe, eye, eye_l, ones, wts, code_d, edge_d, send_d, table_d, n, d):
         s, r = edge_d.shape[0], edge_d.shape[1] - 9
         edge = ttnn.slice(edge_d, [0, 0], [s, r]), ttnn.slice(edge_d, [0, r], [s, r + 1])
         geo = [ttnn.slice(edge_d, [0, c], [s, c + 1]) for c in range(r + 1, r + 9)]
         edge_l = edge if ol is o else (ol.cast(edge[0]), ol.cast(edge[1]))
-        e, tape = M.forward(o, wd[0], o.gather(code_d, wd[1]), edge, geo, send_d, n, eye,
+        e, tape = M.forward(o, wts, o.gather(code_d, wd[1]), edge, geo, send_d, n, eye,
                             ol=ol, edge_l=edge_l, eye_l=eye_l, oe=oe)
-        grbf, gcut, ggeo = M.backward(o, wd[0], tape, ones, table_d, n, d, eye, ol=ol, eye_l=eye_l, oe=oe)
+        grbf, gcut, ggeo = M.backward(o, wts, tape, ones, table_d, n, d, eye, ol=ol, eye_l=eye_l, oe=oe)
         # the three edge gradients come down as one [S, R + 9] tensor, for the reason the inputs go up as one
         return e, ttnn.concat([o._sum([o.cast(g) for g in grbf]), o._sum([o.cast(g) for g in gcut]), ggeo], dim=-1)
 
@@ -266,23 +271,27 @@ def runner(dev, w, pair, units, layer_dtype=None, edge_dtype=None, ttnn=None, tr
             ol = o if layer_dtype in (None, ttnn.float32) else TtOps(dev, n, d, units, dtype=layer_dtype, ttnn=ttnn)
             oe = ol if edge_dtype in (None, ol.dtype) else TtOps(dev, n, d, units, dtype=edge_dtype, ttnn=ttnn)
             eye = torch.eye(3).reshape(3, 3, 1, 1).expand(3, 3, n, units)
-            shapes[n, d] = o, ol, oe, o.up(eye), ol.up(eye), o.up(torch.ones(1, 1, n, 1))
             wd or wd.extend([model_to_device(o, ol, w, oe=oe), o.up(pair)])
-        o, ol, oe, eye, eye_l, ones = shapes[n, d]
+            # the embedding's row-form radial projections read their weight rows and bias at full [S, U] shape
+            proj = [([o.full(r, n * d) for r in wt], o.full(b, n * d)) if isinstance(wt, list) else (wt, b)
+                    for wt, b in wd[0]["embed"]["proj"]]
+            shapes[n, d] = (o, ol, oe, o.up(eye), ol.up(eye), o.up(torch.ones(1, 1, n, 1)),
+                            {**wd[0], "embed": {**wd[0]["embed"], "proj": proj}})
+        o, ol, oe, eye, eye_l, ones, wts = shapes[n, d]
         # radial basis, cutoff and the 8 geometry scalars go up as one [S, R + 9] tensor and are cut into columns on
         # the card: every upload is padded to a full tile of columns, so three of them move 3x the data
         edge = torch.cat([rbf, cut, geo], 1).float().contiguous()
         if not trace or ttnn.__name__ != "ttnn":
-            e, grad = _step(o, ol, oe, eye, eye_l, ones, o.index(code), o.up(edge), o.index(send), o.index(table), n, d)
+            e, grad = _step(o, ol, oe, eye, eye_l, ones, wts, o.index(code), o.up(edge), o.index(send), o.index(table), n, d)
         else:
             key = (n, d, int(table.shape[0]))
             hosts = [code.to(torch.int32).contiguous(), edge, send.to(torch.int32).contiguous(), table.to(torch.int32).contiguous()]
             if key not in traces:
                 ins = [o.index(code), o.up(edge), o.index(send), o.index(table)]
-                _step(o, ol, oe, eye, eye_l, ones, *ins, n, d)
+                _step(o, ol, oe, eye, eye_l, ones, wts, *ins, n, d)
                 ttnn.synchronize_device(dev)
                 tid = ttnn.begin_trace_capture(dev, cq_id=0)
-                outs = _step(o, ol, oe, eye, eye_l, ones, *ins, n, d)
+                outs = _step(o, ol, oe, eye, eye_l, ones, wts, *ins, n, d)
                 ttnn.end_trace_capture(dev, tid, cq_id=0)
                 ttnn.synchronize_device(dev)
                 traces[key] = (tid, ins, outs)
