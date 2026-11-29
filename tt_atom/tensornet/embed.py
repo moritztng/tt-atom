@@ -112,14 +112,15 @@ def backward(o, w, t, g_out, d):
     g_h = L.mlp_t(o, o.mul(g_h, o.silu_grad(*t["last"])), w["scalar_t"], t["act"])
     g_x0 = o.mul(o.scale(t["x0"], 2.0), L.norm_t(o, g_h, w["ln"][0], t["ln"]))
     g_parts = [o.add(o.linear(o.mul(g_out, f), wt_t), g_x0) for f, wt_t in zip(t["f"], w["node_t"])]
-    blocks = o.split(o.slot_spread(o.pack9_embed(g_parts), d), 9)             # [S, U] per compact component
+    rows = o.split(o.pack9_embed(g_parts), 9)                                 # [N, U] per compact component
+    slot = lambda x, k: o.mul_slots(x, rows[k], d)                            # each of a node's D slots reads its row
 
-    g_geo = [o.usum(o.mul(blocks[k + 1], t["zw"][1 if k < 3 else 2])) for k in range(8)]
-    g_zws = [blocks[0],
-             _add_all(o, [o.mul(blocks[k + 1], t["geo"][k]) for k in range(3)]),
-             _add_all(o, [o.mul(blocks[k + 1], t["geo"][k]) for k in range(3, 8)])]
+    g_geo = [o.usum(slot(t["zw"][1 if k < 3 else 2], k + 1)) for k in range(8)]
+    g_z = [slot(t["z"], 0),
+           o.mul(_add_all(o, [slot(t["geo"][k], k + 1) for k in range(3)]), t["z"]),
+           o.mul(_add_all(o, [slot(t["geo"][k], k + 1) for k in range(3, 8)]), t["z"])]
     # zw = (rbf W + b) cut z, so with h = (g z) [W^T | b], [S, R + 1]: g_rbf = cut h[:, :R], g_cut = h[:, :R] . rbf + h[:, R]
-    h = _add_all(o, [o.linear(o.mul(g_zws[p], t["z"]), w["proj_t"][p]) for p in range(3)])
+    h = _add_all(o, [o.linear(g, wt_t) for g, wt_t in zip(g_z, w["proj_t"])])
     r = t["rbf"].shape[-1]
     h, cols = o.split(h, r + 1), o.split(t["rbf"], r)
     g_cut = _add_all(o, [o.mul(a, b) for a, b in zip(h, cols)] + [h[r]])

@@ -20,7 +20,7 @@ def main():
     cases = {  # name -> (args; a tensor goes up, anything else is passed to both as is)
         "add": (x, y), "sub": (x, y), "mul": (x, y), "silu": (x,), "silu_grad": (x,), "sigmoid": (x,), "t": (x,), "csum": (x,),
         "mat": (x, y), "usum": (x,), "rows": ([x, y, x],), "unrows": (rw, 3), "expand": (e3,), "fold9": (e27,), "tile3": (e9,),
-        "fold3": (e27,), "slot_sum": (e9, n), "slot_spread": (rw, d), "cat": ([e3, e9],), "split": (e9, 3), "gather": (idx, rw),
+        "fold3": (e27,), "slot_sum": (e9, n), "cat": ([e3, e9],), "split": (e9, 3), "gather": (idx, rw),
         "linear": (x, w), "scale": (x, 0.37)}
     out = {}
     with D.device(0) as dev:
