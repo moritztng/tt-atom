@@ -81,7 +81,18 @@ def export(pot, own=False):
     grid = torch.stack(torch.meshgrid(t, t, indexing="ij")).reshape(2, -1)
     return {"w": M.weights(m, torch.float64), "pair": E.pair(m.tensor_embedding, t, grid).reshape(len(t), len(t), -1),
             "elements": list(m.element_types), "cutoff": float(m.cutoff), "max_n": int(m.bond_expansion.max_n), "units": int(m.units),
-            "scale": float(pot.data_std), "mean": float(pot.data_mean), "refs": pot.element_refs.property_offset.detach().double(), "own": own}
+            "scale": float(pot.data_std), "mean": float(pot.data_mean), "refs": pot.element_refs.property_offset.detach().double(), "own": own, "layout": LAYOUT}
+
+
+LAYOUT = 2   # of the exported weights; a bundle saved under another layout is refused instead of misread
+
+
+def load(bundle):
+    """A bundle from `export`, or the path of one saved with torch.save."""
+    bundle = bundle if isinstance(bundle, dict) else torch.load(bundle, weights_only=True)
+    if bundle.get("layout") != LAYOUT:
+        raise ValueError(f"TensorNet bundle has weight layout {bundle.get('layout', 1)}, this tt-atom reads {LAYOUT}: export it again")
+    return bundle
 
 
 def evaluate(bundle, atoms, run=None, neighbours=None):

@@ -12,7 +12,7 @@ from tt_atom.tensornet_calculator import TensorNetCalculator
 
 
 def main():
-    bundle, n = torch.load(sys.argv[1], weights_only=True), int(sys.argv[2]) if len(sys.argv) > 2 else 3
+    bundle, n = P.load(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 3
     torch.set_num_threads(1)
     calc, out = TensorNetCalculator(bundle), {}
     for rattle in (0.01, 0.1):

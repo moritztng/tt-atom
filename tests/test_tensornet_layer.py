@@ -253,7 +253,9 @@ def test_potential_without_matgl_graph(tmp_path):
     ref = atoms.copy()
     ref.calc = PESCalculator(pot)
     torch.save(P.export(pot), tmp_path / "bundle.pt")
-    bundle = torch.load(tmp_path / "bundle.pt", weights_only=True)
+    bundle = P.load(tmp_path / "bundle.pt")
+    with pytest.raises(ValueError, match="export it again"):                   # a bundle of another weight layout
+        P.load({**bundle, "layout": 1})
     e, f = P.evaluate(bundle, atoms)
     e_tt, f_tt = P.evaluate(bundle, atoms, runner(None, bundle["w"], bundle["pair"].flatten(0, 1), bundle["units"], ttnn=FakeTtnn))
     # the card's op bookkeeping on the stand-in; inputs go up as float32, hence 1e-7
