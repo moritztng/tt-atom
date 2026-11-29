@@ -63,10 +63,12 @@ class TtOps:
     def scale(self, x, s):
         return self.tt.multiply(x, float(s))
 
-    def silu_t(self, g, x, y):                     # g sigmoid(x) (1 + x - y) in three passes: the +1 and the sigmoid ride in binary ops
+    def silu_t(self, g, x, y):                     # sigmoid rides in the multiply at float32 only: folded at bf16 it biases the forces
         tt, op = self.tt, self.tt.UnaryOpType
-        d = tt.subtract(x, y, activations=[tt.UnaryWithParam(op.ADD_UNARY_SFPU, 1.0)])
-        return tt.multiply(x, tt.multiply(g, d), input_tensor_a_activations=[tt.UnaryWithParam(op.SIGMOID)])
+        d = tt.add(tt.subtract(x, y), 1.0)
+        if x.dtype == tt.float32:
+            return tt.multiply(x, tt.multiply(g, d), input_tensor_a_activations=[tt.UnaryWithParam(op.SIGMOID)])
+        return tt.multiply(g, tt.multiply(tt.sigmoid(x), d))
 
     def linear(self, x, w, b=None):
         if isinstance(w, list):
