@@ -14,6 +14,7 @@ from ase.calculators.calculator import all_changes
 
 from . import forces as Fmod
 from .ase_base import DeviceCalculator
+from .device import require_uma_kernels
 from .geometry import HostGeometry, csd_embedding, radius_graph
 from .model import Backbone
 from .weights import WeightBundle
@@ -50,6 +51,7 @@ class TTAtomCalculator(DeviceCalculator):
         The neighbour list is rechecked every step and the trace is re-captured automatically if
         an atom crosses the cutoff, so results are always correct. When passing your own
         ``device`` with ``trace=True``, open it with a non-zero ``trace_region_size``."""
+        require_uma_kernels()       # before the device opens: a stock ttnn wheel cannot run UMA
         super().__init__(device=device, device_id=device_id, fast=fast,
                          trace_region_size=trace_region_size if trace else 0, **kwargs)
         if isinstance(bundle, str):
