@@ -255,6 +255,30 @@ def pin_one_chip(device_id: int) -> int:
     return device_id
 
 
+def guard_concat(ttnn) -> None:
+    """Make ``ttnn.concat`` lift parts below rank 4 here, at their real rank-4 axis.
+
+    ttnn lifts such parts itself but keys the program cache on the dim it was given, so
+    ``[N, U]`` parts at dim 1 and ``[1, 1, N, U]`` parts at dim 1 share one entry and whichever
+    spelling runs second in a process returns garbage (relative rms 1.4 against ``torch.cat``).
+    Two rank-4 calls at different dims never share an entry. The lift is the view ttnn takes
+    anyway, so the program and its output do not change.
+    """
+    if getattr(ttnn.concat, "_tt_atom_rank4", False):
+        return
+    raw = ttnn.concat
+
+    def concat(tensors, dim=0, **kw):
+        rank = len(tensors[0].shape)
+        if rank >= 4:
+            return raw(tensors, dim, **kw)
+        out = raw([ttnn.unsqueeze_to_4D(t) for t in tensors], dim % rank + 4 - rank, **kw)
+        return ttnn.reshape(out, tuple(out.shape)[4 - rank:])
+
+    concat._tt_atom_rank4 = True
+    ttnn.concat = concat
+
+
 def open_device(device_id: int = 0, *, l1_small_size: int = 0, trace_region_size: int = 0):
     """Open a single Tenstorrent device with the program cache enabled.
 
@@ -264,6 +288,7 @@ def open_device(device_id: int = 0, *, l1_small_size: int = 0, trace_region_size
     device_id = pin_one_chip(device_id)
     import ttnn
 
+    guard_concat(ttnn)
     dev = ttnn.open_device(
         device_id=device_id,
         l1_small_size=l1_small_size,

@@ -34,6 +34,9 @@ byte-identical to 0.3.0.
   `benchmarks/orb_fair/`.
 
 ### Fixed
+- `ttnn.concat` on tensors below rank 4 is lifted to rank 4 in TT-Atom before it reaches ttnn. ttnn could hand a
+  rank-2 concat and a rank-4 concat of the same parts one cached program and return garbage for the second. No
+  shipped model carries such a pair, so no number moves.
 - UMA on the stock `ttnn` wheel opened the card and then died with `AttributeError: ... has no
   attribute 'fused_rotate'`. `TTAtomCalculator` now stops before the device opens and says UMA needs
   the source tt-metal build from the README, while Orb-v3, MACE and TensorNet run on the stock wheel.
