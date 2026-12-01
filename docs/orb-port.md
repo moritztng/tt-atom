@@ -126,38 +126,38 @@ package default, `float32-high`) with the whole step captured in one CUDA graph.
 `torch.compile` and the stock calculator on every size. TT runs its traced bf16 path on one
 Blackhole chip of a p300c at 1350 MHz AICLK. Times are medians of 80 to 100 steps.
 
-| atoms | TT chip | H200 | B200 | TT atoms/s | TT per $ vs H200 / B200 |
+| atoms | TT chip | H200 (1 cell) | B200 (1 cell) | TT atoms/s | TT per $ vs packed H200 / B200 |
 |---:|---:|---:|---:|---:|---:|
-| 216 | 41.9 ms | 7.24 ms | 6.29 ms | 5,155 | 4.5x / 5.0x |
-| 512 | 93.6 ms | 13.98 ms | 11.63 ms | 5,470 | 4.7x / 5.3x |
-| 1000 | 212.8 ms | 25.04 ms | 20.90 ms | 4,699 | 4.1x / 4.6x |
-| 2016 | 392.0 ms | 47.58 ms | 39.95 ms | 5,143 | 4.4x / 5.0x |
+| 216 | 41.9 ms | 7.24 ms | 6.29 ms | 5,155 | 2.8x / 2.4x |
+| 512 | 93.6 ms | 13.98 ms | 11.63 ms | 5,470 | 3.0x / 2.5x |
+| 1000 | 212.8 ms | 25.04 ms | 20.90 ms | 4,699 | 2.6x / 2.2x |
+| 2016 | 392.0 ms | 47.58 ms | 39.95 ms | 5,143 | 2.8x / 2.4x |
 
-A TT chip holds about 5,000 atoms/s at every size. A GPU does not: the H200 runs 29,800 atoms/s at
-216 atoms and 42,400 at 2016 (B200: 34,300 and 50,500), because one small structure leaves it
-partly idle. Someone screening small structures would batch them until the GPU is full, so the
-per-dollar column credits each GPU with its best measured rate, the 2016-atom one, at every size.
-On that basis one GPU does 8 to 11 times the work of one TT chip, and the TT chip delivers 4.1 to 4.7 times the throughput per dollar of an H200 and 4.6
-to 5.3 times that of a B200, priced at $1,399 per chip against one eighth of an 8-GPU system
-($51,250 for H200, $68,750 for B200). Batching several structures into one GPU step
-has only been measured on an RTX 3090, where it raised the best rate by 10% (9,470 atoms/s for 16
-cells of 216 atoms against 8,640 for one 2016-atom cell, same TF32 CUDA-graph setting). The rate
-was still rising at 16 cells, where the sweep stopped, so 10% is a lower bound. The same gain on
-the larger GPUs would bring the ranges to 3.7 to 4.3 times for H200 and 4.2 to 4.9 times for
-B200. That arm has not been run on those GPUs.
+A TT chip holds about 5,000 atoms/s at every size. A single structure leaves a large GPU partly
+idle: one 216-atom cell runs at 29,800 atoms/s on H200 and 34,300 on B200, rising to 42,400 and
+50,500 at 2016 atoms. Batching multiple cells into one CUDA-graphed step fills the GPU and raises
+peak throughput to 66,360 atoms/s on H200 (64 cells of 216 atoms, 1680 MHz SM clock; 63,600 to
+65,600 across 512 to 2016 atoms) and 106,600 atoms/s on B200 (128 cells of 216 atoms, 1589 MHz SM
+clock; 98,500 to 104,900 across 512 to 2016 atoms).
+
+The per-dollar column credits each GPU with its peak packed rate at every size. On that basis one
+packed GPU does 12 to 14 times the work of one TT chip on H200 and 20 to 23 times on B200. Priced
+at $1,399 per TT chip against one eighth of an 8-GPU system ($51,250 for H200, $68,750 for B200),
+one TT chip delivers 2.6 to 3.0 times the throughput per dollar of a packed H200 and 2.2 to 2.5
+times that of a packed B200.
 
 Every leg is graded against the same float64 forces. TT bf16 has a force MAE of 6.0 to 6.7 meV/Å.
-B200 in TF32 sits at 0.4 meV/Å, so the GPU numbers above are also the more accurate ones. H200 in
-TF32 graded 1.7 to 10.5 meV/Å, with a larger worst-case force error than TT at three of the four
-sizes; the table still uses that faster setting rather than charging the H200 for full fp32. Full fp32 (`float32-highest`) is below 0.01 meV/Å on both GPUs and costs 2.4 to
-2.9 times the TF32 step.
+Packed H200 and B200 in TF32 both sit at 0.38 to 0.43 meV/Å, so the packed GPU numbers above are
+also the more accurate ones. Full fp32 (`float32-highest`, single cell) is below 0.01 meV/Å on both
+GPUs and costs 2.4 to 2.9 times the TF32 step.
 
 The protocol is in `benchmarks/orb_gpu_bench_fair.py`, the comparison in
 `benchmarks/orb_fair_compare.py`, and the raw results, clocks and float64 anchors in
-`benchmarks/orb_fair/` (the RTX 3090 batching run is `gpu_rtx3090_float32-high_packed.json`). An earlier version of this section compared TT's traced path to the stock
-H200 calculator and quoted 4.4x to 9.1x per dollar; that was not one protocol on both sides. A
-later one compared size by size and quoted up to 7.4x, which charged the GPU for running a single
-small structure.
+`benchmarks/orb_fair/` (`gpu_h200_float32-high_packed.json`, `gpu_b200_float32-high_packed.json`,
+and the earlier RTX 3090 batching run `gpu_rtx3090_float32-high_packed.json`). Earlier versions of
+this section quoted 4.4x to 9.1x per dollar (against the stock H200 calculator), 4.3x to 7.4x
+(size by size against single-cell GPUs), and 4.1x to 5.3x (against single-cell 2016-atom GPUs
+before packed H200 and B200 runs were measured).
 
 ## Reproduce
 
