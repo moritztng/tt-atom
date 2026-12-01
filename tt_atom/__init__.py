@@ -33,6 +33,8 @@ def _drop_numpy_hugepage_hint():
 
 
 _drop_numpy_hugepage_hint()
+# Guard against wedged tt-metal ops hanging indefinitely; a user's own setting wins.
+os.environ.setdefault("TT_METAL_OPERATION_TIMEOUT_SECONDS", "120")
 
 _EXPORTS = {
     "Calculator": "auto",
