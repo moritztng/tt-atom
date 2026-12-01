@@ -19,3 +19,21 @@ def test_hint_off_when_numpy_was_imported_first():
 
 def test_user_setting_wins():
     assert _run("1") == ["1", "1"]
+
+
+def test_tt_metal_op_timeout_default():
+    env = {k: v for k, v in os.environ.items() if k != "TT_METAL_OPERATION_TIMEOUT_SECONDS"}
+    out = subprocess.run(
+        [sys.executable, "-c", "import os, tt_atom; print(os.environ['TT_METAL_OPERATION_TIMEOUT_SECONDS'])"],
+        env=env, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    assert out == "120"
+
+
+def test_tt_metal_op_timeout_user_setting_wins():
+    env = {**os.environ, "TT_METAL_OPERATION_TIMEOUT_SECONDS": "600"}
+    out = subprocess.run(
+        [sys.executable, "-c", "import os, tt_atom; print(os.environ['TT_METAL_OPERATION_TIMEOUT_SECONDS'])"],
+        env=env, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    assert out == "600"
