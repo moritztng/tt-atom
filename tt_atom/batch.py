@@ -138,7 +138,7 @@ def _run_orb(b, cfg, device_id, in_q, out_q, bucketing=False):
     import torch
 
     from .bucketing import pad_device_rows, pad_graph
-    from .device import open_device, to_dev
+    from .device import open_device, program_cache_for, to_dev
     from .geometry import radius_graph
     from .orb_geometry import check_max_neighbors, host_edge_features
     from .orb_model import (AttentionInteractionLayer, Encoder, EnergyHead, OrbGraphContext,
@@ -187,6 +187,7 @@ def _run_orb(b, cfg, device_id, in_q, out_q, bucketing=False):
         if bucketing:
             dev_senders, dev_receivers, cutoff, gkw, e_bucket = pad_graph(
                 senders, receivers, cutoff, max_num_neighbors=max_num_neighbors)
+        program_cache_for(dev, (N, len(senders), e_bucket))
         graph = OrbGraphContext(dev, senders=dev_senders, receivers=dev_receivers,
                                 cutoff=cutoff.detach().float(), num_nodes=N, cond_nodes=cond_nodes,
                                 **gkw)

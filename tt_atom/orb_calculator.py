@@ -20,6 +20,7 @@ import torch
 from ase.calculators.calculator import all_changes
 
 from .ase_base import DeviceCalculator
+from . import device as D
 from .device import to_dev
 
 
@@ -142,6 +143,7 @@ class OrbCalculator(DeviceCalculator):
         if want_stress and self.is_direct and self.shead is None:
             want_stress = False  # implicit-only (a periodic system that didn't ask for stress)
 
+        D.program_cache_for(self.device, (N, len(senders), self.bucketing, want_stress))
         if self.is_direct:
             # Features on the TRUE edges only (bit-stability, see tt_atom.bucketing); the
             # true edge set keeps feeding every host post-processing term (ZBL adds, edge
@@ -247,6 +249,7 @@ class OrbCalculator(DeviceCalculator):
         want_forces = "forces" in properties
         bg = assemble_orb(systems, self.r_max, self.max_num_neighbors)
         Ntot = bg.Z.shape[0]
+        D.program_cache_for(self.device, (tuple(bg.natoms), len(bg.senders), want_forces))
         seg, seg_mean = bg.segment_matrices()
         seg_mean_T = seg_mean.t().contiguous()
 
