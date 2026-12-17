@@ -149,6 +149,9 @@ ACCURACY_SPECS = [
          module="tests/test_orb_calculator.py",
          golden="si_omat_orb.npz;si_short_contact_orb_direct20.npz;"
                 "molecule_omol_conservative.npz"),
+    # The public MACE path: ASE calculator, host neighbour list, traced replay on a moved geometry.
+    dict(family="mace", checkpoint="mace-mp-0b3-medium", regime="ASE calculator / energy+forces",
+         module="tests/test_mace_device.py::test_calculator_device", golden="si_mace_mp0b3.npz"),
     # Host-only (torch + the vendored Wigner-D asset): no golden, no card, no oracle. Anchors the
     # exact-symmetry wrong-force fix — the quaternion edge frame must stay finite/orthogonal and
     # non-degenerate on the coordinate axes where the legacy Euler frame annihilated the azimuth

@@ -164,7 +164,7 @@ def test_calculator_device(g, device):  # noqa: F811
     """The ASE calculator builds its own neighbour list from positions and cell and lands on the golden; a second
     call at moved positions replays the captured step."""
     from ase import Atoms
-    from tt_atom import MaceCalculator
+    from tt_atom.mace_calculator import MaceCalculator
 
     t = g["t"]
     atoms = Atoms(numbers=g["Z"].numpy(), positions=t["in@pos"].double().numpy(), cell=t["in@cell"].double().numpy().reshape(3, 3), pbc=True)
