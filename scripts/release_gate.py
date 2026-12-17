@@ -156,12 +156,18 @@ ACCURACY_SPECS = [
     # would notice the frame regressing.
     dict(family="uma", checkpoint="(host-only)", regime="edge-frame symmetry (no card)",
          module="tests/test_symmetry.py", golden=None),
+    # Host-only: the gather table behind every large-system linear scatter-add, checked against a
+    # float64 index_add_ (incl. the bucketing sentinel/min_width case). Goldens are small systems
+    # on the dense path, so nothing else here reads that table.
+    dict(family="all", checkpoint="(host-only)", regime="linear scatter gather table (no card)",
+         module="tests/test_scatter.py", golden=None),
 ]
 QUICK_ACCURACY = [
     "tests/test_orb_realweight.py",
     "tests/test_orb_direct_realweight.py",
     "tests/test_orb_forces_realweight.py",
     "tests/test_symmetry.py",          # host-only, 0.02 s — free even in the quick smoke
+    "tests/test_scatter.py",           # host-only, <1 s
 ]
 
 # ── leg 2: no-OOM sweep ─────────────────────────────────────────────────────
