@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import torch
 
-from .device import compute_kernel_config
+from .device import compute_kernel_config, device_cache
 
 
 def _fused_op(ttnn):
@@ -35,7 +35,7 @@ def _gc_op(ttnn):
 
 # The 32 column-selector tiles ([32, 32*32]; tile c has column c all-ones). Pos/topology-independent
 # constant -> built once per device. matmul(prod, sel[c]) = rowsum(prod) placed in output column c.
-_SEL_CACHE: dict = {}
+_SEL_CACHE: dict = device_cache()
 
 
 def _sel(ttnn, device):
@@ -104,13 +104,13 @@ _UNSUPPORTED = (
 )
 
 
-_GROUP_CACHE: dict = {}
+_GROUP_CACHE: dict = device_cache()
 
 
 # id(coef) -> (coef_ref, coef_exp_dev). Holds the coef reference so its python id cannot be recycled
 # onto a stale entry. Cleared past a step's worth; reset_expand_cache() drops it before a trace
 # capture (see below).
-_EXPAND_CACHE: dict = {}
+_EXPAND_CACHE: dict = device_cache()
 
 
 def reset_expand_cache():
@@ -169,7 +169,7 @@ def _group(ij, nblocks, by):
 
 # Cache of block-diagonal ones matrices [nnz*W, nnz] used to turn the rotate_bw coefficient-adjoint
 # reductions (nnz per-nonzero dot products) into a single dense GEMM. Keyed by (nnz, W, device id).
-_ONES_BD: dict = {}
+_ONES_BD: dict = device_cache()
 
 
 def _ones_bd(ttnn, device, nnz, W):
