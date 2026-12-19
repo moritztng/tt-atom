@@ -1,5 +1,6 @@
 """The TensorNet interaction layer of tt_atom.tensornet.layer against matgl in float64: output and reverse pass."""
 import functools
+import sys
 import types
 from pathlib import Path
 
@@ -338,3 +339,29 @@ def test_slot_memo_is_exact():
         reused += kept.out[2] is before
         assert abs(e - e0) < 1e-10 * abs(e0) and np.abs(f - f0).max() < 1e-10
     assert reused
+
+
+@pytest.mark.skipif(OLD, reason="needs matgl >= 3")
+def test_calculator_matches_matgl(monkeypatch):
+    """The ASE calculator, ttnn swapped for the float64 stand-in: bundle loading, the card runner it builds, its kept
+    neighbour list and ASE's results, against matgl's own calculator on a rattled cell and again after a move."""
+    from ase.build import bulk
+    from matgl.ext.ase import PESCalculator
+
+    from tt_atom.tensornet import potential as P
+    from tt_atom.tensornet_calculator import TensorNetCalculator
+
+    monkeypatch.setitem(sys.modules, "ttnn", FakeTtnn)
+    pot = matgl.load_model(MODEL).double()
+    pot.calc_stresses = False
+    atoms = bulk("Si", "diamond", a=5.43, cubic=True) * (2, 2, 2)
+    atoms.positions += np.random.default_rng(0).normal(0, 0.05, atoms.positions.shape)
+    ref = atoms.copy()
+    ref.calc, atoms.calc = PESCalculator(pot), TensorNetCalculator(P.export(pot), device=object(), edge_dtype=None, trace=False)
+    for step in range(2):
+        e, f = atoms.get_potential_energy(), atoms.get_forces()
+        assert abs(e - ref.get_potential_energy()) < 1e-6 * len(atoms)
+        assert np.abs(f - ref.get_forces()).max() < 1e-5 * np.abs(f).max()
+        assert np.allclose(atoms.get_potential_energies().sum(), e)
+        atoms.positions[0] += 0.1
+        ref.positions[0] += 0.1
