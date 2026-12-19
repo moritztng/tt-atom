@@ -163,7 +163,10 @@ ACCURACY_SPECS = [
     # float64 index_add_ (incl. the bucketing sentinel/min_width case). Goldens are small systems
     # on the dense path, so nothing else here reads that table.
     dict(family="all", checkpoint="(host-only)", regime="linear scatter gather table (no card)",
-         module="tests/test_scatter.py", golden=None),
+         module="tests/test_scatter.py", golden=None),    # Host-only: the TensorNet ASE calculator with ttnn swapped for a float64 stand-in, against matgl's own
+    # calculator. Checks the bundle -> card runner wiring and the kept neighbour list; ~3 s, needs matgl >= 3.
+    dict(family="tensornet", checkpoint="TensorNet-PES-MatPES-PBE-2025.2", regime="ASE calculator wiring (no card)",
+         module="tests/test_tensornet_layer.py::test_calculator_matches_matgl", golden=None),
 ]
 QUICK_ACCURACY = [
     "tests/test_orb_realweight.py",
@@ -171,6 +174,7 @@ QUICK_ACCURACY = [
     "tests/test_orb_forces_realweight.py",
     "tests/test_symmetry.py",          # host-only, 0.02 s — free even in the quick smoke
     "tests/test_scatter.py",           # host-only, <1 s
+    "tests/test_tensornet_layer.py::test_calculator_matches_matgl",  # host-only, ~3 s
 ]
 
 # ── leg 2: no-OOM sweep ─────────────────────────────────────────────────────
