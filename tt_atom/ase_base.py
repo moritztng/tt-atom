@@ -33,9 +33,7 @@ class DeviceCalculator(Calculator):
     def close(self):
         self._release_engines()
         if self._owns_device and self.device is not None:
-            import ttnn
-
-            ttnn.close_device(self.device)
+            D.close_device(self.device)
             self.device = None
 
     def _store_results(self, atoms, energy, forces, stress=None):

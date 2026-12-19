@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import multiprocessing as mp
 
+from .device import close_device
+
 
 def _pin_worker(device_id):
     """Pin this worker process to one card (it becomes device 0) and one host thread: the host
@@ -123,7 +125,7 @@ def _run_uma(b, cfg, fast, device_id, in_q, out_q):
         _, energy = bb(xi, graph, se3)
         out_q.put((idx, float(ttnn.to_torch(energy).reshape(-1)[0]), E))
 
-    ttnn.close_device(dev)
+    close_device(dev)
 
 
 def _run_orb(b, cfg, device_id, in_q, out_q, bucketing=False):
@@ -210,7 +212,7 @@ def _run_orb(b, cfg, device_id, in_q, out_q, bucketing=False):
             Z, senders, receivers, vectors, node_aggregation=zbl_aggregation))
         out_q.put((idx, E_tot, E))
 
-    ttnn.close_device(dev)
+    close_device(dev)
 
 
 class MultiCard(_WorkerPool):
@@ -328,9 +330,7 @@ def _worker_sim(device_id, model, task, refenv, cache_dir, fast, trace, sim_para
         except Exception:
             pass
     if dev is not None:
-        import ttnn
-
-        ttnn.close_device(dev)
+        close_device(dev)
 
 
 class MultiCardSim(_WorkerPool):
