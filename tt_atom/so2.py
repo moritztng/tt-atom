@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import torch
 
-from .device import bf8_edge, compute_kernel_config, flag, fused_lnbw, to_dev
+from .device import bf8_edge, device_cache, compute_kernel_config, flag, fused_lnbw, to_dev
 
 # The whole SO(2) convolution (m=0 dense linear + every m>0 real/imag mixing) is ONE linear map
 # from the post-radial input [E, nsph*Cin] to [extra | out]. The m>0 cross terms
@@ -29,7 +29,7 @@ from .device import bf8_edge, compute_kernel_config, flag, fused_lnbw, to_dev
 # (ttnn.experimental.fused_ln_bw): one kernel launch computes mean/rstd + dx with W L1-resident,
 # vs ~15 ttnn ops. Biggest single fuseable glue (~14 ms/step, x~10 calls). Default ON when the
 # source-ttnn build carries the kernel; see device.fused_lnbw() (capability-probed, A/B-overrideable).
-_RED_CACHE: dict = {}
+_RED_CACHE: dict = device_cache()
 
 
 def _red_tile(ttnn, device, W):
