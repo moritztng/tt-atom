@@ -25,3 +25,31 @@ def test_clears_only_on_signature_change(monkeypatch):
     D.program_cache_for(other, (8, 132))  # first signature on a device never clears
     assert dev.clears == 2 and other.clears == 0
     assert synced == [dev, dev]
+
+
+def test_clear_device_caches_resets_signature(monkeypatch):
+    synced = []
+    monkeypatch.setitem(sys.modules, "ttnn", types.SimpleNamespace(synchronize_device=synced.append))
+    dev = FakeDevice()
+    D.program_cache_for(dev, ("a", 1))
+    D.clear_device_caches()
+    # After close_device() / clear_device_caches(), a reopened device at the same id starts fresh.
+    D.program_cache_for(dev, ("b", 2))
+    assert dev.clears == 0 and synced == []
+
+
+def test_traced_engines_guard_before_capture():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "tt_atom"
+    for rel, tag in [
+        ("trace.py", '"uma_trace"'),
+        ("orb_trace.py", '"orb_trace"'),
+        ("tensornet/tt_ops.py", '"tensornet_trace"'),
+        ("mace/tt_model.py", '"mace_trace"'),
+    ]:
+        src = (root / rel).read_text()
+        guard_pos = src.index(f"program_cache_for(")
+        tag_pos = src.index(tag)
+        capture_pos = src.index("begin_trace_capture(")
+        assert guard_pos < tag_pos < capture_pos, f"{rel}: guard must precede begin_trace_capture"

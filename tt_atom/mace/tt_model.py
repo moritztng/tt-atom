@@ -103,6 +103,7 @@ class Mace:
 
         from tt_atom.trace import _host_like
         if "trace" not in g:
+            D.program_cache_for(self.dev, ("mace_trace", g["dev"]["n"], g["dev"]["D"], len(g["present"])))
             inputs = [D.to_dev(h, self.dev, self.dtype) for h in hosts]
             self._step(g, *inputs)  # compiles every kernel before the capture
             ttnn.synchronize_device(self.dev)

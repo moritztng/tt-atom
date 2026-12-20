@@ -323,7 +323,7 @@ def open_device(device_id: int = 0, *, l1_small_size: int = 0, trace_region_size
     return dev
 
 
-_CACHE_SIGNATURE: dict[int, object] = {}
+_CACHE_SIGNATURE: dict[int, object] = device_cache()
 
 
 def program_cache_for(dev, signature) -> None:

@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import torch
 
-from .device import to_dev
+from .device import program_cache_for, to_dev
 from .trace import TraceEngineBase, _host_like
 
 
@@ -80,6 +80,7 @@ class OrbTracedEngine(TraceEngineBase):
         from .orb_model import OrbGraphContext
 
         N = self.Z.shape[0]
+        program_cache_for(self.device, ("orb_trace", N, int(self.senders.shape[0]), self.conservative))
         self.graph = OrbGraphContext(self.device, senders=self.senders, receivers=self.receivers,
                                      cutoff=cutoff.detach().float(), num_nodes=N)
         self.node_dev = to_dev(self.node_feat, self.device, ttnn.bfloat16)

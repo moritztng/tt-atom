@@ -290,6 +290,7 @@ def runner(dev, w, pair, units, layer_dtype=None, edge_dtype=None, ttnn=None, tr
             key = (n, d, int(table.shape[0]))
             hosts = [code.to(torch.int32).contiguous(), edge, send.to(torch.int32).contiguous(), table.to(torch.int32).contiguous()]
             if key not in traces:
+                D.program_cache_for(dev, ("tensornet_trace", n, d, int(table.shape[0])))
                 ins = [o.index(code), o.up(edge), o.index(send), o.index(table)]
                 _step(o, ol, oe, eye, eye_l, ones, wts, *ins, n, d)
                 ttnn.synchronize_device(dev)
