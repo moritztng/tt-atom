@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import torch
 
+from . import device as D
 from . import rotation
 from .model import GraphContext
 
@@ -152,6 +153,11 @@ class TracedEngine(TraceEngineBase):
     def _capture(self, t):
         ttnn = self.ttnn
         N, C = self.N, self.C
+        D.program_cache_for(
+            self.device,
+            ("uma_trace", N, int(self.edge_index.shape[1]), C, self.K,
+             self._device_ede, bool(self._linear_scatter), self._system_natoms is not None),
+        )
         self.graph = GraphContext(
             self.device, edge_index=self.edge_index, wigner=t["wigner"].detach(),
             wigner_inv=t["wigner_inv"].detach(), x_edge=t["x_edge"].detach(),

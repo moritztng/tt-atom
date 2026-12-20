@@ -323,6 +323,27 @@ def open_device(device_id: int = 0, *, l1_small_size: int = 0, trace_region_size
     return dev
 
 
+_CACHE_SIGNATURE: dict[int, object] = device_cache()
+
+
+def program_cache_for(dev, signature) -> None:
+    """Clear the program cache when ``dev`` is about to run a new input shape signature.
+
+    ttnn 0.68.0 keys its program cache on a 64-bit shape hash with no equality check behind it
+    (tt-metal #45821, fixed in ttnn 0.74.0), so two nearby shapes can share an entry and the
+    second runs a program compiled for the first: wrong numbers, sometimes a hung chip. Clearing
+    on a signature change keeps warm repeats of one shape warm; a new shape falls back to the
+    on-disk kernel cache. The device is synchronized first because queued work may still need the old programs.
+    """
+    if _CACHE_SIGNATURE.get(id(dev), signature) != signature:
+        import ttnn
+
+        ttnn.synchronize_device(dev)
+        dev.disable_and_clear_program_cache()
+        dev.enable_program_cache()
+    _CACHE_SIGNATURE[id(dev)] = signature
+
+
 @contextmanager
 def device(device_id: int = 0, **kwargs):
     """Context manager that opens a device and guarantees it is closed."""

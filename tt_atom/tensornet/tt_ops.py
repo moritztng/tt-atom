@@ -269,6 +269,15 @@ def runner(dev, w, pair, units, layer_dtype=None, edge_dtype=None, ttnn=None, tr
         return e, ttnn.concat([o._sum([o.cast(g) for g in grbf]), o._sum([o.cast(g) for g in gcut]), ggeo], dim=-1)
 
     def run(code, rbf, cut, geo, send, table, n, d):
+        key = (n, d, int(table.shape[0]))
+        if trace and ttnn.__name__ == "ttnn" and key not in traces and traces:
+            # ttnn 0.68.0 corrupts buffers when two traces coexist on a device (even allocating new shape
+            # buffers while a trace is live warns) and hangs if disable_and_clear_program_cache() runs
+            # while a trace is live. Release before allocating the next shape or clearing the cache.
+            ttnn.synchronize_device(dev)
+            for old_tid, _, _ in traces.values():
+                ttnn.release_trace(dev, old_tid)
+            traces.clear()
         if (n, d) not in shapes:
             o = TtOps(dev, n, d, units, dtype=ttnn.float32, ttnn=ttnn)
             ol = o if layer_dtype in (None, ttnn.float32) else TtOps(dev, n, d, units, dtype=layer_dtype, ttnn=ttnn)
@@ -287,9 +296,9 @@ def runner(dev, w, pair, units, layer_dtype=None, edge_dtype=None, ttnn=None, tr
         if not trace or ttnn.__name__ != "ttnn":
             e, grad = _step(o, ol, oe, eye, eye_l, ones, wts, o.index(code), o.up(edge), o.index(send), o.index(table), n, d)
         else:
-            key = (n, d, int(table.shape[0]))
             hosts = [code.to(torch.int32).contiguous(), edge, send.to(torch.int32).contiguous(), table.to(torch.int32).contiguous()]
             if key not in traces:
+                D.program_cache_for(dev, ("tensornet_trace", n, d, int(table.shape[0])))
                 ins = [o.index(code), o.up(edge), o.index(send), o.index(table)]
                 _step(o, ol, oe, eye, eye_l, ones, wts, *ins, n, d)
                 ttnn.synchronize_device(dev)

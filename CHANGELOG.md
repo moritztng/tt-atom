@@ -10,6 +10,12 @@ smoke (see `RELEASING.md`).
 Behaviour changes are all in the knobs and the caches, not in the models: every numeric path is
 byte-identical to 0.3.0.
 
+- Orb (`OrbCalculator`, `evaluate_batch`, `TTAtomBatch` screening) and the four traced engines
+  (UMA, Orb, TensorNet, MACE) clear the ttnn program cache when a call or trace capture brings a
+  new shape signature. ttnn 0.68.0 can hand one shape a program compiled for another (tt-metal
+  #45821, fixed in 0.74.0). Repeats of one shape stay warm; a new shape reloads kernels from the
+  on-disk cache.
+
 ### Added
 - MACE-MP-0b3 medium (MIT weights), energy and forces on one Blackhole chip: `MaceCalculator`,
   `docs/mace-port.md`. An accuracy port (0.8 meV/atom, 1.7 meV/A force MAE against float64 on the
