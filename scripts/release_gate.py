@@ -149,6 +149,9 @@ ACCURACY_SPECS = [
          module="tests/test_orb_calculator.py",
          golden="si_omat_orb.npz;si_short_contact_orb_direct20.npz;"
                 "molecule_omol_conservative.npz"),
+    # The public MACE path: ASE calculator, host neighbour list, traced replay on a moved geometry.
+    dict(family="mace", checkpoint="mace-mp-0b3-medium", regime="ASE calculator / energy+forces",
+         module="tests/test_mace_device.py::test_calculator_device", golden="si_mace_mp0b3.npz"),
     # Host-only (torch + the vendored Wigner-D asset): no golden, no card, no oracle. Anchors the
     # exact-symmetry wrong-force fix — the quaternion edge frame must stay finite/orthogonal and
     # non-degenerate on the coordinate axes where the legacy Euler frame annihilated the azimuth
@@ -156,12 +159,22 @@ ACCURACY_SPECS = [
     # would notice the frame regressing.
     dict(family="uma", checkpoint="(host-only)", regime="edge-frame symmetry (no card)",
          module="tests/test_symmetry.py", golden=None),
+    # Host-only: the gather table behind every large-system linear scatter-add, checked against a
+    # float64 index_add_ (incl. the bucketing sentinel/min_width case). Goldens are small systems
+    # on the dense path, so nothing else here reads that table.
+    dict(family="all", checkpoint="(host-only)", regime="linear scatter gather table (no card)",
+         module="tests/test_scatter.py", golden=None),    # Host-only: the TensorNet ASE calculator with ttnn swapped for a float64 stand-in, against matgl's own
+    # calculator. Checks the bundle -> card runner wiring and the kept neighbour list; ~3 s, needs matgl >= 3.
+    dict(family="tensornet", checkpoint="TensorNet-PES-MatPES-PBE-2025.2", regime="ASE calculator wiring (no card)",
+         module="tests/test_tensornet_layer.py::test_calculator_matches_matgl", golden=None),
 ]
 QUICK_ACCURACY = [
     "tests/test_orb_realweight.py",
     "tests/test_orb_direct_realweight.py",
     "tests/test_orb_forces_realweight.py",
     "tests/test_symmetry.py",          # host-only, 0.02 s — free even in the quick smoke
+    "tests/test_scatter.py",           # host-only, <1 s
+    "tests/test_tensornet_layer.py::test_calculator_matches_matgl",  # host-only, ~3 s
 ]
 
 # ── leg 2: no-OOM sweep ─────────────────────────────────────────────────────

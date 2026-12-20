@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import multiprocessing as mp
 
+from .device import close_device
+
 
 def _pin_worker(device_id):
     """Pin this worker process to one card (it becomes device 0) and one host thread: the host
@@ -111,15 +113,19 @@ def _run_uma(b, cfg, fast, device_id, in_q, out_q):
         N, E = Z.shape[0], ei.shape[1]
         se = csd_embedding(w, torch.tensor([0.0]), torch.tensor([0.0]), C)[torch.zeros(N, dtype=torch.long)]
         t = geo(pos, Z, ei, se)
+        # build the per-system mean operator when the bundle balances charge channels (uma-s-1.2);
+        # else node_embedding would deref a None node_meanM. MultiCard evaluates one neutral system
+        # per worker, so the (1/N) mean + balance_add=0 default is exact.
         graph = GraphContext(dev, edge_index=ei, wigner=t["wigner"].detach(),
                              wigner_inv=t["wigner_inv"].detach(), x_edge=t["x_edge"].detach(),
-                             edge_envelope=t["edge_envelope"].detach(), num_nodes=N, fast=fast)
+                             edge_envelope=t["edge_envelope"].detach(), num_nodes=N, fast=fast,
+                             build_mean_op=(bb.ce > bb.cs))
         se3 = ttnn.from_torch(se.reshape(N, 1, C), dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev)
         xi = ttnn.from_torch(t["x_init"].detach(), dtype=ttnn.bfloat16, layout=ttnn.TILE_LAYOUT, device=dev)
         _, energy = bb(xi, graph, se3)
         out_q.put((idx, float(ttnn.to_torch(energy).reshape(-1)[0]), E))
 
-    ttnn.close_device(dev)
+    close_device(dev)
 
 
 def _run_orb(b, cfg, device_id, in_q, out_q, bucketing=False):
@@ -207,7 +213,7 @@ def _run_orb(b, cfg, device_id, in_q, out_q, bucketing=False):
             Z, senders, receivers, vectors, node_aggregation=zbl_aggregation))
         out_q.put((idx, E_tot, E))
 
-    ttnn.close_device(dev)
+    close_device(dev)
 
 
 class MultiCard(_WorkerPool):
@@ -325,9 +331,7 @@ def _worker_sim(device_id, model, task, refenv, cache_dir, fast, trace, sim_para
         except Exception:
             pass
     if dev is not None:
-        import ttnn
-
-        ttnn.close_device(dev)
+        close_device(dev)
 
 
 class MultiCardSim(_WorkerPool):

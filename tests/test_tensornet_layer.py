@@ -1,5 +1,6 @@
 """The TensorNet interaction layer of tt_atom.tensornet.layer against matgl in float64: output and reverse pass."""
 import functools
+import sys
 import types
 from pathlib import Path
 
@@ -183,6 +184,34 @@ def test_embedding_matches_matgl(backend):
 
 
 @pytest.mark.skipif(OLD, reason="needs matgl >= 3")
+@pytest.mark.parametrize("backend", ["torch", "tt"])
+def test_readout_matches_matgl(backend):
+    """The readout alone: per-atom energies from the last layer's node tensors and their gradient back to them."""
+    from matgl.utils.maths import decompose_tensor, tensor_norm
+
+    from tt_atom.tensornet import model as M
+    from tt_atom.tensornet import readout as R
+    from tt_atom.tensornet.tt_ops import model_to_device
+
+    m = matgl.load_model(MODEL).double().model
+    mod, args, kw = captured()[-1]
+    x = mod(*args, **kw).detach().requires_grad_(True)                  # [N, U, 3, 3]
+    want = m.final_layer(m.linear(m.out_norm(torch.cat([tensor_norm(p) for p in decompose_tensor(x)], -1))))
+    g_e = torch.randn(want.shape, dtype=torch.float64, generator=torch.Generator().manual_seed(2))
+    wx = torch.autograd.grad((want * g_e).sum(), x)[0]
+
+    n, u = x.shape[:2]
+    o = L.TorchOps if backend == "torch" else TtOps(None, n, 32, u, ttnn=FakeTtnn)
+    w = R.weights(m) if backend == "torch" else model_to_device(o, o, M.weights(m, torch.float64))["readout"]
+    eye = torch.eye(3, dtype=torch.float64).reshape(3, 3, 1, 1).expand(3, 3, n, u)
+    tol = dict(rtol=1e-10, atol=1e-12) if backend == "torch" else dict(rtol=1e-6, atol=1e-6)
+    got, tape = R.forward(o, w, x.detach().permute(2, 3, 0, 1), eye)
+    assert torch.allclose(got.reshape(-1), want.reshape(-1), **tol)
+    gx = R.backward(o, w, tape, g_e.reshape(1, 1, n, 1), eye)
+    assert torch.allclose(gx.permute(2, 3, 0, 1), wx, **tol)
+
+
+@pytest.mark.skipif(OLD, reason="needs matgl >= 3")
 def test_model_matches_matgl():
     """Embedding, both layers and readout chained: summed atomic energies and their gradient to every edge input."""
     from ase.build import bulk
@@ -310,3 +339,29 @@ def test_slot_memo_is_exact():
         reused += kept.out[2] is before
         assert abs(e - e0) < 1e-10 * abs(e0) and np.abs(f - f0).max() < 1e-10
     assert reused
+
+
+@pytest.mark.skipif(OLD, reason="needs matgl >= 3")
+def test_calculator_matches_matgl(monkeypatch):
+    """The ASE calculator, ttnn swapped for the float64 stand-in: bundle loading, the card runner it builds, its kept
+    neighbour list and ASE's results, against matgl's own calculator on a rattled cell and again after a move."""
+    from ase.build import bulk
+    from matgl.ext.ase import PESCalculator
+
+    from tt_atom.tensornet import potential as P
+    from tt_atom.tensornet_calculator import TensorNetCalculator
+
+    monkeypatch.setitem(sys.modules, "ttnn", FakeTtnn)
+    pot = matgl.load_model(MODEL).double()
+    pot.calc_stresses = False
+    atoms = bulk("Si", "diamond", a=5.43, cubic=True) * (2, 2, 2)
+    atoms.positions += np.random.default_rng(0).normal(0, 0.05, atoms.positions.shape)
+    ref = atoms.copy()
+    ref.calc, atoms.calc = PESCalculator(pot), TensorNetCalculator(P.export(pot), device=object(), edge_dtype=None, trace=False)
+    for step in range(2):
+        e, f = atoms.get_potential_energy(), atoms.get_forces()
+        assert abs(e - ref.get_potential_energy()) < 1e-6 * len(atoms)
+        assert np.abs(f - ref.get_forces()).max() < 1e-5 * np.abs(f).max()
+        assert np.allclose(atoms.get_potential_energies().sum(), e)
+        atoms.positions[0] += 0.1
+        ref.positions[0] += 0.1

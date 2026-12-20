@@ -39,6 +39,31 @@ from contextlib import contextmanager
 # the capability probe for fused_lnbw and OFF for the two size-dependent wins.
 _CAP_CACHE: dict = {}
 
+# Module caches that hold device tensors register here. A closed device's tensors must never be
+# reused: a reopened device can get the same python id, and a kernel built on a stale tensor
+# segfaults. close_device() empties every registered cache while the device is still open.
+_DEVICE_CACHES: list[dict] = []
+
+
+def device_cache() -> dict:
+    """A new module-level cache of device tensors, emptied by every close_device()."""
+    d: dict = {}
+    _DEVICE_CACHES.append(d)
+    return d
+
+
+def clear_device_caches():
+    for d in _DEVICE_CACHES:
+        d.clear()
+
+
+def close_device(dev):
+    """Drop every cached device tensor, then close ``dev``. Use this instead of ttnn.close_device."""
+    import ttnn
+
+    clear_device_caches()
+    ttnn.close_device(dev)
+
 
 def _experimental_ops():
     """The ttnn experimental-ops module, or ``None`` if ttnn / the submodule isn't importable.
@@ -328,4 +353,4 @@ def device(device_id: int = 0, **kwargs):
     try:
         yield dev
     finally:
-        ttnn.close_device(dev)
+        close_device(dev)
