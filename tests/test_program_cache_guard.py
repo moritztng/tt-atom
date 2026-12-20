@@ -53,3 +53,9 @@ def test_traced_engines_guard_before_capture():
         tag_pos = src.index(tag)
         capture_pos = src.index("begin_trace_capture(")
         assert guard_pos < tag_pos < capture_pos, f"{rel}: guard must precede begin_trace_capture"
+    # TensorNet must release any live trace before clearing the program cache / capturing a new shape.
+    tn_src = (root / "tensornet/tt_ops.py").read_text()
+    rel_pos = tn_src.index("release_trace(")
+    guard_pos = tn_src.index("program_cache_for(")
+    cap_pos = tn_src.index("begin_trace_capture(")
+    assert rel_pos < guard_pos < cap_pos, "tensornet/tt_ops.py: release_trace must precede program_cache_for"
