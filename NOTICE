@@ -1,0 +1,84 @@
+TT-Atom
+Copyright (c) 2026 Moritz Thüning
+
+The root license of this repository is MIT (see LICENSE).
+Custom TT-Metal kernels under custom_kernels/fused_rotate/ are licensed under
+Apache-2.0 (SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.).
+
+-------------------------------------------------------------------------------
+THIRD-PARTY SOFTWARE AND DATA NOTICES
+-------------------------------------------------------------------------------
+
+1. fairchem (UMA / eSCN-MD) - MIT License
+   Source: https://github.com/FAIR-Chem/fairchem
+   Files: tt_atom/quaternion.py (adapted from
+          fairchem/core/models/uma/common/quaternion/{quaternion_utils,
+          wigner_d_custom_kernels,wigner_d_hybrid}.py) and
+          tt_atom/assets/wigner_d_coefficients.pt.
+
+   Copyright (c) Meta, Inc. and its affiliates.
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+   Note: UMA pretrained weights are distributed separately by Meta under the
+   FAIR Chemistry License (https://huggingface.co/facebook/UMA) and are not
+   included in this repository.
+
+2. orb-models (Orb-v3 / OrbMol) - Apache License 2.0
+   Source: https://github.com/orbital-materials/orb-models
+   Files: tt_atom/orb_geometry.py, tt_atom/orb_model.py (reimplementation of
+          Orb-v3 edge featurization, ZBL pair repulsion, and GNS backbone).
+   License: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+   Orb-v3 / OrbMol pretrained weights are Apache-2.0 and ungated; they are
+   downloaded on demand and not bundled in this repository.
+
+3. MACE / mace-foundations (MACE-MP-0b3 medium) - MIT License
+   Source: https://github.com/ACEsuit/mace
+           https://github.com/ACEsuit/mace-foundations
+   Files: tt_atom/mace/ (reimplementation of MACE-MP-0b3).
+   Copyright (c) 2022 ACEsuit/mace.
+   Note: Only MIT-licensed MACE-MP-0b3 weights are supported; ASL-licensed
+   MACE checkpoints are excluded.
+
+4. matgl (TensorNet-MatPES v2025.1-PES) - BSD 3-Clause License
+   Source: https://github.com/materialsvirtuallab/matgl
+   Files: tt_atom/tensornet/ (reimplementation of TensorNet-MatPES).
+   Copyright (c) 2022, Materials Virtual Lab.
+   Note: Only BSD-3-Clause v2025.1-PES weights are supported; MatPES 2025.2
+   weights without a stated license are excluded.
+
+5. e3nn - MIT License
+   Source: https://github.com/e3nn/e3nn
+   Files: closed-form spherical harmonics (tt_atom/orb_geometry.py,
+          tt_atom/mace/reference.py), Wigner 3j coefficients
+          (tt_atom/equivariant/w3j.py), and normalize2mom constant
+          (tt_atom/mace/reference.py).
+   Copyright (c) 2020, The Regents of the University of California, through
+   Lawrence Berkeley National Laboratory, EPFL, FU Berlin, and Kostiantyn
+   Lapchevskyi.
+
+6. custom_kernels/fused_rotate/ - Apache License 2.0
+   SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
+   License: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+7. Runtime dependencies (not vendored)
+   - ttnn / tt-metal (Apache-2.0)
+   - PyTorch and NumPy (BSD-3-Clause)
+   - ASE (LGPL-2.1+, dynamically imported)

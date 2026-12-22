@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
+#
+# SPDX-License-Identifier: Apache-2.0
+
 include(sources.cmake)
 
 add_library(ttnn_op_experimental_fused_rotate ${LIB_TYPE})

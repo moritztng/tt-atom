@@ -4,9 +4,9 @@ Orb's edge embedding (``MoleculeGNS.featurize_edges``, ``outer_product_with_cuto
 fixed (no learned parameters) function of the edge vectors: a Bessel radial basis outer-producted
 with a real spherical-harmonic angular descriptor (lmax=3, ``normalize=True``,
 ``normalization="component"``), gated by the same polynomial cutoff envelope used for attention
-(``orb_model.host_cutoff``). Both closed forms are vendored here (MIT, matching Orb's own
-``rbf.BesselBasis``/``angular.SphericalHarmonics``, themselves cribbed from e3nn 0.4.4) so this
-module needs no dependency on ``orb_models``/``fairchem`` -- it must coexist with ttnn
+(``orb_model.host_cutoff``). Both closed forms are derived here from Orb's own
+``rbf.BesselBasis``/``angular.SphericalHarmonics`` (Apache-2.0, themselves adapted from e3nn 0.4.4,
+MIT) so this module needs no dependency on ``orb_models``/``fairchem`` -- it must coexist with ttnn
 (numpy<2) exactly like ``tt_atom/geometry.py`` does for UMA.
 
 The geometry stays on the host. The eager path lets ``torch.autograd`` finish

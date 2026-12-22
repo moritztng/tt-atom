@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
+#
+# SPDX-License-Identifier: Apache-2.0
+
 # Source files for ttnn_op_experimental_fused_rotate.
 
 set(TTNN_OP_EXPERIMENTAL_FUSED_ROTATE_API_HEADERS fused_rotate.hpp fused_rotate_gc.hpp fused_ln_bw.hpp fused_gate.hpp)

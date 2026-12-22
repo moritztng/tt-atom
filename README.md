@@ -212,4 +212,34 @@ See [`docs/install.md`](docs/install.md) for source-build, SFPI, cache, and mesh
 
 ## License
 
-MIT for this code, which reimplements the UMA / eSCN-MD architecture from [fairchem](https://github.com/facebookresearch/fairchem) (also MIT) and the Orb-v3 architecture from [orb-models](https://github.com/orbital-materials/orb-models) (Apache-2.0). It depends on `ttnn` (Apache-2.0) and `ase` (LGPL-2.1+). The UMA weights are separately licensed under the [FAIR Chemistry License](https://huggingface.co/facebook/UMA), are gated, and are not included (bring your own). The Orb-v3/OrbMol weights are Apache-2.0 and ungated; `Calculator(atoms, "orb-...")` downloads them itself on first use of a given checkpoint.
+The root repository license is MIT (see [`LICENSE`](LICENSE)). Custom TT-Metal kernels under `custom_kernels/fused_rotate/` are licensed under Apache-2.0 (`SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.`). See [`NOTICE`](NOTICE) for full third-party attribution and license texts.
+
+This codebase reimplements or adapts the following upstream architectures:
+
+- **UMA / eSCN-MD** from [fairchem](https://github.com/FAIR-Chem/fairchem) (MIT; vendored edge-frame rotation code in `tt_atom/quaternion.py` and `tt_atom/assets/wigner_d_coefficients.pt`). UMA weights are gated under the [FAIR Chemistry License](https://huggingface.co/facebook/UMA) and are not included.
+- **Orb-v3 / OrbMol** from [orb-models](https://github.com/orbital-materials/orb-models) (Apache-2.0; weights are Apache-2.0 and downloaded on demand).
+- **MACE-MP-0b3 medium** from [ACEsuit/mace](https://github.com/ACEsuit/mace) and [ACEsuit/mace-foundations](https://github.com/ACEsuit/mace-foundations) (MIT). ASL-licensed MACE checkpoints are excluded.
+- **TensorNet-MatPES (`v2025.1-PES`)** from [matgl](https://github.com/materialsvirtuallab/matgl) (BSD-3-Clause). Unlicensed `2025.2` weights are excluded.
+- **e3nn** from [e3nn/e3nn](https://github.com/e3nn/e3nn) (MIT; closed-form spherical harmonics and Wigner 3j coefficients).
+
+Runtime dependencies include `ttnn` (Apache-2.0), `torch` and `numpy` (BSD-3-Clause), and `ase` (LGPL-2.1+, dynamic import only).
+
+## Citation
+
+If you use TT-Atom in your research, please cite this repository (see [`CITATION.cff`](CITATION.cff)) and the underlying model papers:
+
+```bibtex
+@software{tt_atom,
+  author = {Th{\"u}ning, Moritz},
+  title  = {TT-Atom: Tenstorrent inference for ML interatomic potentials},
+  year   = {2026},
+  url    = {https://github.com/moritztng/tt-atom}
+}
+
+@article{wood2025uma,
+  title   = {UMA: A Family of Universal Models for Atoms},
+  author  = {Wood, Brandon M. and Dzamba, Misko and Fu, Xiang and Gao, Meng and Shuaibi, Muhammed and Barroso-Luque, Luis and Abdelmaqsoud, Kareem and Gharakhanyan, Vahe and Kitchin, John R. and Levine, Daniel S. and Michel, Kyle and Sriram, Anuroop and Cohen, Taco and Das, Abhishek and Rizvi, Ammar and Sahoo, Sushree Jagriti and Ulissi, Zachary W. and Zitnick, C. Lawrence},
+  journal = {arXiv preprint arXiv:2506.23971},
+  year    = {2025}
+}
+```
