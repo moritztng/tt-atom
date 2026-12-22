@@ -3,7 +3,8 @@ Copyright (c) 2026 Moritz Thüning
 
 The root license of this repository is MIT (see LICENSE).
 Custom TT-Metal kernels under custom_kernels/fused_rotate/ are licensed under
-Apache-2.0 (SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.).
+Apache-2.0 (see custom_kernels/fused_rotate/LICENSE;
+SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.).
 
 -------------------------------------------------------------------------------
 THIRD-PARTY SOFTWARE AND DATA NOTICES
@@ -76,9 +77,14 @@ THIRD-PARTY SOFTWARE AND DATA NOTICES
 
 6. custom_kernels/fused_rotate/ - Apache License 2.0
    SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
-   License: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+   License: Apache-2.0 (see custom_kernels/fused_rotate/LICENSE and
+            https://www.apache.org/licenses/LICENSE-2.0).
 
 7. Runtime dependencies (not vendored)
    - ttnn / tt-metal (Apache-2.0)
    - PyTorch and NumPy (BSD-3-Clause)
    - ASE (LGPL-2.1+, dynamically imported)
+
+8. External contributors
+   - Jan Weinreich (PR #1: uma-s-1.2 charge-balanced channels and fp32 energy
+     head, contributed under the repository's MIT License).
